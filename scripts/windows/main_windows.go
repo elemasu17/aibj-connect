@@ -1,0 +1,260 @@
+//go:build windows
+
+package main
+
+import (
+	"crypto/sha256"
+	"debug/pe"
+	"encoding/hex"
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"path/filepath"
+	"runtime"
+	"strings"
+	"syscall"
+	"unsafe"
+
+	"golang.org/x/sys/windows"
+)
+
+const accountButtonID = 4
+
+var (
+	user32         = windows.NewLazySystemDLL("user32.dll")
+	kernel32       = windows.NewLazySystemDLL("kernel32.dll")
+	gdi32          = windows.NewLazySystemDLL("gdi32.dll")
+	defWindow      = user32.NewProc("DefWindowProcW")
+	createWindow   = user32.NewProc("CreateWindowExW")
+	sendMessage    = user32.NewProc("SendMessageW")
+	loadImage      = user32.NewProc("LoadImageW")
+	systemMetric   = user32.NewProc("GetSystemMetrics")
+	instance       uintptr
+	moduleDir      string
+	font           uintptr
+	status         uintptr
+	manifestDigest string
+	openBrowser    = func(url string) error {
+		return windows.ShellExecute(0, wide("open"), wide(url), nil, nil, windows.SW_SHOWNORMAL)
+	}
+	buttonActions = [...]string{"gui-connect", "gui-test", "gui-undo"}
+)
+
+// These structures follow the Win32 WNDCLASSW and MSG layouts on both architectures.
+type windowClass struct {
+	Style                              uint32
+	Proc                               uintptr
+	ClassExtra, WindowExtra            int32
+	Instance, Icon, Cursor, Background uintptr
+	MenuName, ClassName                *uint16
+}
+type msg struct {
+	Window         uintptr
+	ID             uint32
+	WParam, LParam uintptr
+	Time           uint32
+	X, Y           int32
+	Private        uint32
+}
+
+func wide(s string) *uint16 { return windows.StringToUTF16Ptr(s) }
+func ptr(s *uint16) uintptr { return uintptr(unsafe.Pointer(s)) }
+func brandIcon(widthMetric, heightMetric uintptr) uintptr {
+	w, _, _ := systemMetric.Call(widthMetric)
+	h, _, _ := systemMetric.Call(heightMetric)
+	// RT_GROUP_ICON #1, IMAGE_ICON. Each non-shared handle retains the requested size.
+	icon, _, _ := loadImage.Call(instance, 1, 1, w, h, 0)
+	return icon
+}
+func message(window uintptr, text string) {
+	user32.NewProc("MessageBoxW").Call(window, ptr(wide(text)), ptr(wide("AIBJ Codex Connect")), 0x10)
+}
+func control(parent uintptr, class, title string, style, x, y, w, h, id uintptr) uintptr {
+	handle, _, _ := createWindow.Call(0, ptr(wide(class)), ptr(wide(title)), 0x50000000|style,
+		x, y, w, h, parent, id, instance, 0)
+	sendMessage.Call(handle, 0x30, font, 1)
+	return handle
+}
+func run(action string, open func(string, string) error) error {
+	switch action {
+	case "gui-connect", "gui-test", "gui-undo":
+	default:
+		return errors.New("未知操作。")
+	}
+	var process, native uint16
+	if err := windows.IsWow64Process2(windows.CurrentProcess(), &process, &native); err != nil {
+		return fmt.Errorf("无法识别 Windows 架构：%w", err)
+	}
+	var name string
+	switch native {
+	case pe.IMAGE_FILE_MACHINE_AMD64:
+		name = "aibj-connect-amd64.exe"
+	case pe.IMAGE_FILE_MACHINE_ARM64:
+		name = "aibj-connect-arm64.exe"
+	default:
+		return errors.New("助手支持 x64 和 ARM64 版 Windows。")
+	}
+	missing := errors.New("无法读取助手文件。请完整解压 ZIP，保留 bin 文件夹与 SHA256SUMS。如安全软件已拦截，请保留拦截。")
+	invalid := errors.New("助手文件与发行版本不一致，已停止运行。请核对下载来源和 ZIP 的 SHA-256。")
+	manifestFile, err := os.Open(filepath.Join(moduleDir, "SHA256SUMS"))
+	if err != nil {
+		return missing
+	}
+	defer manifestFile.Close()
+	// The manifest contains two helper hashes. Bound the read before trusting its contents.
+	const maxManifest = 4096
+	manifest, err := io.ReadAll(io.LimitReader(manifestFile, maxManifest+1))
+	if err != nil || len(manifest) > maxManifest {
+		return invalid
+	}
+	sum := sha256.Sum256(manifest)
+	if hex.EncodeToString(sum[:]) != manifestDigest {
+		return invalid
+	}
+	var want string
+	for _, line := range strings.Split(string(manifest), "\n") {
+		digest, member, ok := strings.Cut(line, "  ")
+		if ok && member == "bin/"+name {
+			want = digest
+			break
+		}
+	}
+	if len(want) != sha256.Size*2 {
+		return invalid
+	}
+	path := filepath.Join(moduleDir, "bin", name)
+	// Deny writes and replacements between hashing the EXE and handing it to Windows.
+	handle, err := windows.CreateFile(wide(path), windows.GENERIC_READ, windows.FILE_SHARE_READ, nil, windows.OPEN_EXISTING, windows.FILE_ATTRIBUTE_NORMAL, 0)
+	if err != nil {
+		return missing
+	}
+	file := os.NewFile(uintptr(handle), path)
+	defer file.Close()
+	hash := sha256.New()
+	if _, err := io.Copy(hash, file); err != nil {
+		return missing
+	}
+	if hex.EncodeToString(hash.Sum(nil)) != want {
+		return invalid
+	}
+	return open(path, action)
+}
+
+func openHelper(path, action string) error {
+	if err := windows.ShellExecute(0, wide("open"), wide(path), wide(action), wide(moduleDir), windows.SW_SHOWNORMAL); err != nil {
+		return fmt.Errorf("Windows 未能打开助手。如安全软件已拦截，请保留拦截。\n%w", err)
+	}
+	return nil
+}
+func windowProc(hwnd uintptr, event uint32, w, l uintptr) uintptr {
+	switch event {
+	case 0x111: // WM_COMMAND
+		id := int(w & 0xffff)
+		if id == accountButtonID {
+			const url = "https://z.aibj.cc/redeem"
+			result := "已在浏览器中打开账户与额度。"
+			if err := openBrowser(url); err != nil {
+				result = "请在浏览器中打开 " + url
+			}
+			user32.NewProc("SetWindowTextW").Call(status, ptr(wide(result)))
+			return 0
+		}
+		if id >= 1 && id <= len(buttonActions) {
+			if err := run(buttonActions[id-1], openHelper); err != nil {
+				message(hwnd, err.Error())
+			} else {
+				user32.NewProc("SetWindowTextW").Call(status, ptr(wide("终端已打开，请在终端中完成操作。")))
+			}
+		}
+		return 0
+	case 2: // WM_DESTROY
+		user32.NewProc("PostQuitMessage").Call(0)
+		return 0
+	}
+	result, _, _ := defWindow.Call(hwnd, uintptr(event), w, l)
+	return result
+}
+func main() {
+	runtime.LockOSThread()
+	exe, err := os.Executable()
+	if err != nil {
+		os.Exit(1)
+	}
+	moduleDir = filepath.Dir(exe)
+	instance, _, _ = kernel32.NewProc("GetModuleHandleW").Call(0)
+	cursor, _, _ := user32.NewProc("LoadCursorW").Call(0, 32512)
+	font, _, _ = gdi32.NewProc("GetStockObject").Call(17)
+	largeIcon := brandIcon(11, 12) // SM_CXICON, SM_CYICON
+	smallIcon := brandIcon(49, 50) // SM_CXSMICON, SM_CYSMICON
+	if largeIcon == 0 || smallIcon == 0 {
+		os.Exit(1)
+	}
+	class := windowClass{Proc: syscall.NewCallback(windowProc), Instance: instance, Icon: largeIcon, Cursor: cursor, Background: 16, ClassName: wide("AIBJConnectWindow")}
+	registered, _, _ := user32.NewProc("RegisterClassW").Call(uintptr(unsafe.Pointer(&class)))
+	if registered == 0 {
+		os.Exit(1)
+	}
+	hwnd, _, _ := createWindow.Call(0, ptr(class.ClassName), ptr(wide("AIBJ Codex Connect")), 0xcA0000,
+		0x80000000, 0x80000000, 505, 222, 0, 0, instance, 0)
+	if hwnd == 0 {
+		os.Exit(1)
+	}
+	const wmSetIcon, wmGetIcon = 0x80, 0x7f
+	const iconSmall, iconBig = 0, 1
+	sendMessage.Call(hwnd, wmSetIcon, iconSmall, smallIcon)
+	sendMessage.Call(hwnd, wmSetIcon, iconBig, largeIcon)
+	control(hwnd, "STATIC", "Codex 桌面接入", 0, 24, 16, 280, 22, 0)
+	control(hwnd, "STATIC", "网关   z.aibj.cc", 0, 24, 45, 280, 22, 0)
+	account := control(hwnd, "BUTTON", "账户与额度", 0x10000, 326, 24, 140, 36, accountButtonID)
+	if account == 0 {
+		os.Exit(1)
+	}
+	for i, label := range []string{"安装并配置", "测试连接", "恢复配置"} {
+		if control(hwnd, "BUTTON", label, 0x10000, 24+uintptr(i*151), 80, 140, 36, uintptr(i+1)) == 0 {
+			os.Exit(1)
+		}
+	}
+	status = control(hwnd, "STATIC", "安装、测试和恢复操作将在系统终端中进行。", 0, 24, 135, 445, 28, 0)
+	user32.NewProc("ShowWindow").Call(hwnd, 1)
+	user32.NewProc("UpdateWindow").Call(hwnd)
+	if len(os.Args) == 2 && os.Args[1] == "--self-test" {
+		var opened string
+		openBrowser = func(url string) error { opened = url; return nil }
+		sendMessage.Call(account, 0xf5, 0, 0) // BM_CLICK
+		if opened != "https://z.aibj.cc/redeem" {
+			os.Exit(4)
+		}
+		gotSmall, _, _ := sendMessage.Call(hwnd, wmGetIcon, iconSmall, 0)
+		gotLarge, _, _ := sendMessage.Call(hwnd, wmGetIcon, iconBig, 0)
+		for _, action := range buttonActions {
+			called := false
+			verify := func(path, verb string) error {
+				called = true
+				if !filepath.IsAbs(path) || filepath.Dir(path) != filepath.Join(moduleDir, "bin") || verb != action {
+					return errors.New("unexpected native helper invocation")
+				}
+				return nil
+			}
+			if err := run(action, verify); err != nil || !called {
+				os.Exit(2)
+			}
+		}
+		if status == 0 || gotSmall != smallIcon || gotLarge != largeIcon {
+			os.Exit(2)
+		}
+		return
+	}
+	var m msg
+	for {
+		ret, _, _ := user32.NewProc("GetMessageW").Call(uintptr(unsafe.Pointer(&m)), 0, 0, 0)
+		if int32(ret) <= 0 {
+			break
+		}
+		handled, _, _ := user32.NewProc("IsDialogMessageW").Call(hwnd, uintptr(unsafe.Pointer(&m)))
+		if handled == 0 {
+			user32.NewProc("TranslateMessage").Call(uintptr(unsafe.Pointer(&m)))
+			user32.NewProc("DispatchMessageW").Call(uintptr(unsafe.Pointer(&m)))
+		}
+	}
+}

@@ -1,0 +1,36 @@
+name: Desktop packages
+on: [push, pull_request, workflow_dispatch]
+permissions:
+  contents: read
+jobs:
+  packages:
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - run: go test ./...
+      - run: bash build.sh
+      - run: bash scripts/smoke-macos.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: desktop-packages
+          path: dist/
+  windows:
+    runs-on: windows-latest
+    needs: packages
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - name: Verify console input and configuration recovery on Windows
+        run: go test -run 'Test(AuthorizedKeyAppliesConfigWithoutSecondApplicationPrompt|ActivationCompletesBeforeAutomaticApply|CompletionAfterConfigReadback|ConsoleInputDoesNotConsumeTheNextAnswer|PreflightBeforeSetup|WindowsDesktopPackageRegistration|WindowsDesktopHelperInstall)$' .
+      - uses: actions/download-artifact@v4
+        with:
+          name: desktop-packages
+          path: dist
+      - name: Verify Windows GUI and bootstrap
+        shell: powershell
+        run: ./scripts/smoke-windows.ps1

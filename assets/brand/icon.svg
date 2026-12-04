@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 80 80" fill="none" role="img" aria-labelledby="title">
+  <title id="title">AI比价：双栏比字标志</title>
+  <rect width="80" height="80" rx="20" fill="#101A29"/>
+  <path d="M23 21V58L35 53M23 36H35" stroke="#EAF0F8" stroke-width="7" stroke-linecap="square" stroke-linejoin="round"/>
+  <path d="M46 21V52Q46 58 52 58H60M46 36L59 29" stroke="#53E0EC" stroke-width="7" stroke-linecap="square" stroke-linejoin="round"/>
+</svg>
