@@ -21,33 +21,7 @@ To check whether Codex can reply, select “测试连接” (Test connection). O
 
 ## Install from the command line
 
-Save any work you have open in Codex, then copy and run the full block for your system. The commands download and verify the v0.1.5 installer script. Once it starts, follow the prompts to sign in or register and connect Codex.
-
-### Mac · Terminal
-
-```bash
-curl --fail --location --proto '=https' --proto-redir '=https' \
-  --output install-macos.sh \
-  https://github.com/elemasu17/aibj-codex-connect/releases/download/v0.1.5/install-macos.sh &&
-  printf '%s  install-macos.sh\n' '4576ea32e2daf7c173da988a72e67c244ffa51b12ae5266d007aae9c1c987908' |
-  shasum -a 256 -c - &&
-  /bin/bash ./install-macos.sh
-```
-
-### Windows · PowerShell
-
-```powershell
-& {
-  $ErrorActionPreference = 'Stop'
-  $url = 'https://github.com/elemasu17/aibj-codex-connect/releases/download/v0.1.5/install-windows.ps1'
-  $sha256 = '33f15d33e41d1b9b4d1d5a5608a25281bfe8c6b20cc71612ded38f6f2cc49802'
-  Invoke-WebRequest -UseBasicParsing -Uri $url -OutFile '.\install-windows.ps1'
-  if ((Get-FileHash -Algorithm SHA256 -LiteralPath '.\install-windows.ps1').Hash -ne $sha256) {
-    throw 'The downloaded script does not match the published release.'
-  }
-  & '.\install-windows.ps1'
-}
-```
+Save your open Codex work, then select your system on the [download page](https://aibj.cc/codex#download) and expand the script option. The page provides commands that download and verify the script. See `SHA256SUMS` in the [GitHub releases](https://github.com/elemasu17/aibj-connect/releases) for the hashes of each release's files.
 
 If Windows says script execution is disabled, keep the current setting and follow the manual setup guide. [Windows setup help](https://aibj.cc/codex#windows-help)
 
