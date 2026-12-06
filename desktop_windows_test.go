@@ -1,6 +1,7 @@
 package main
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -12,6 +13,30 @@ func TestWindowsDesktopPackageRegistration(t *testing.T) {
 	// Both a Store install and a clean Windows runner must be readable without elevation.
 	if _, err := officialDesktopInstalled(); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestWindowsConnectRequiresDesktop(t *testing.T) {
+	installed, err := officialDesktopInstalled()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if installed {
+		t.Skip("requires a Windows user without the Store app")
+	}
+	dir := t.TempDir()
+	t.Setenv("CODEX_HOME", filepath.Join(dir, "codex"))
+	t.Setenv("APPDATA", filepath.Join(dir, "appdata"))
+	args := os.Args
+	t.Cleanup(func() { os.Args = args })
+	for _, action := range []string{"connect", "connect-wrapper"} {
+		os.Args = []string{"aibj-connect", action, "-yes", "-auth", "invalid"}
+		if err := run(); !errors.Is(err, errDesktopMissing) {
+			t.Fatalf("%s: wanted Store installation guidance, got %v", action, err)
+		}
+	}
+	if entries, err := os.ReadDir(dir); err != nil || len(entries) != 0 {
+		t.Fatalf("connect created state before client check: %v, %v", entries, err)
 	}
 }
 

@@ -26,7 +26,7 @@ jobs:
         with:
           go-version-file: go.mod
       - name: Verify console input and configuration recovery on Windows
-        run: go test -run 'Test(AuthorizedKeyAppliesConfigWithoutSecondApplicationPrompt|ActivationCompletesBeforeAutomaticApply|CompletionAfterConfigReadback|ConsoleInputDoesNotConsumeTheNextAnswer|PreflightBeforeSetup|WindowsDesktopPackageRegistration|WindowsDesktopHelperInstall)$' .
+        run: go test -run 'Test(AuthorizedKeyAppliesConfigWithoutSecondApplicationPrompt|ActivationCompletesBeforeAutomaticApply|CompletionAfterConfigReadback|ConsoleInputDoesNotConsumeTheNextAnswer|AccountMenuArrows|ManualAuthChoice|PreflightBeforeSetup|WindowsDesktopPackageRegistration|WindowsDesktopHelperInstall|WindowsConnectRequiresDesktop)$' .
       - uses: actions/download-artifact@v4
         with:
           name: desktop-packages

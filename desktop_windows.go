@@ -18,20 +18,26 @@ import (
 )
 
 const (
-	storeFamily = "OpenAI.Codex_2p2nqsd0c76g0"
-	storePage   = "ms-windows-store://pdp/?ProductId=9PLM9XGG6VKS"
+	storeFamily  = "OpenAI.Codex_2p2nqsd0c76g0"
+	storePage    = "ms-windows-store://pdp/?ProductId=9PLM9XGG6VKS"
+	storeWebPage = "https://apps.microsoft.com/detail/9PLM9XGG6VKS"
 )
 
 var (
-	systemKernel = windows.NewLazySystemDLL("kernel32.dll")
-	listPackages = systemKernel.NewProc("GetPackagesByPackageFamily")
-	getOrigin    = windows.NewLazySystemDLL("kernelbase.dll").NewProc("GetStagedPackageOrigin")
-	copyFile     = systemKernel.NewProc("CopyFileW")
+	systemKernel     = windows.NewLazySystemDLL("kernel32.dll")
+	listPackages     = systemKernel.NewProc("GetPackagesByPackageFamily")
+	openPackageInfo  = systemKernel.NewProc("OpenPackageInfoByFullName")
+	closePackageInfo = systemKernel.NewProc("ClosePackageInfo")
+	getAppIDs        = systemKernel.NewProc("GetPackageApplicationIds")
+	getOrigin        = windows.NewLazySystemDLL("kernelbase.dll").NewProc("GetStagedPackageOrigin")
+	copyFile         = systemKernel.NewProc("CopyFileW")
+
+	errDesktopMissing = errors.New("当前 Windows 用户尚未安装官方 ChatGPT 桌面版（内含 Codex）。请从 Microsoft Store 安装：" + storeWebPage)
 )
 
-// Query registrations for the current user and require a Microsoft Store main package.
+// Require a Store main package with an app registered for the current user.
 func officialDesktopInstalled() (bool, error) {
-	for _, api := range []*windows.LazyProc{listPackages, getOrigin} {
+	for _, api := range []*windows.LazyProc{listPackages, openPackageInfo, closePackageInfo, getAppIDs, getOrigin} {
 		if err := api.Find(); err != nil {
 			return false, err
 		}
@@ -39,7 +45,7 @@ func officialDesktopInstalled() (bool, error) {
 	family, _ := windows.UTF16PtrFromString(storeFamily)
 	var count, length uint32
 	status, _, _ := listPackages.Call(uintptr(unsafe.Pointer(family)), uintptr(unsafe.Pointer(&count)), 0, uintptr(unsafe.Pointer(&length)), 0)
-	if status == 0 && count == 0 {
+	if packageUnavailable(status) || (status == 0 && count == 0) {
 		return false, nil
 	}
 	if syscall.Errno(status) != windows.ERROR_INSUFFICIENT_BUFFER {
@@ -51,6 +57,9 @@ func officialDesktopInstalled() (bool, error) {
 	names, buf := make([]*uint16, count), make([]uint16, length)
 	status, _, _ = listPackages.Call(uintptr(unsafe.Pointer(family)), uintptr(unsafe.Pointer(&count)),
 		uintptr(unsafe.Pointer(&names[0])), uintptr(unsafe.Pointer(&length)), uintptr(unsafe.Pointer(&buf[0])))
+	if packageUnavailable(status) {
+		return false, nil
+	}
 	if status != 0 {
 		return false, fmt.Errorf("读取 Windows 应用注册失败：%d", status)
 	}
@@ -61,8 +70,18 @@ func officialDesktopInstalled() (bool, error) {
 		if len(parts) != 5 || parts[0]+"_"+parts[4] != storeFamily || parts[3] != "" {
 			continue
 		}
+		registered, err := packageHasApp(name)
+		if err != nil {
+			return false, err
+		}
+		if !registered {
+			continue
+		}
 		var origin uint32
 		status, _, _ = getOrigin.Call(uintptr(unsafe.Pointer(name)), uintptr(unsafe.Pointer(&origin)))
+		if packageUnavailable(status) {
+			continue
+		}
 		if status != 0 {
 			return false, fmt.Errorf("核对桌面端的 Microsoft Store 来源失败：%d", status)
 		}
@@ -74,16 +93,64 @@ func officialDesktopInstalled() (bool, error) {
 	return false, nil
 }
 
-func ensureOfficialDesktop() error {
+func packageUnavailable(status uintptr) bool {
+	switch syscall.Errno(status) {
+	case windows.ERROR_NOT_FOUND, windows.APPMODEL_ERROR_NO_PACKAGE, windows.APPMODEL_ERROR_PACKAGE_NOT_AVAILABLE:
+		return true
+	}
+	return false
+}
+
+func packageHasApp(name *uint16) (bool, error) {
+	var ref uintptr
+	status, _, _ := openPackageInfo.Call(uintptr(unsafe.Pointer(name)), 0, uintptr(unsafe.Pointer(&ref)))
+	if packageUnavailable(status) {
+		return false, nil
+	}
+	if status != 0 {
+		return false, fmt.Errorf("检查当前用户的桌面端安装失败：%d", status)
+	}
+	defer closePackageInfo.Call(ref)
+	var size, count uint32
+	status, _, _ = getAppIDs.Call(ref, uintptr(unsafe.Pointer(&size)), 0, uintptr(unsafe.Pointer(&count)))
+	if status == 0 || packageUnavailable(status) {
+		return status == 0 && count != 0, nil
+	}
+	if syscall.Errno(status) != windows.ERROR_INSUFFICIENT_BUFFER || size == 0 || size > 1<<20 {
+		return false, fmt.Errorf("读取桌面端应用注册失败：%d", status)
+	}
+	buf := make([]byte, size)
+	status, _, _ = getAppIDs.Call(ref, uintptr(unsafe.Pointer(&size)), uintptr(unsafe.Pointer(&buf[0])), uintptr(unsafe.Pointer(&count)))
+	if packageUnavailable(status) {
+		return false, nil
+	}
+	if status != 0 {
+		return false, fmt.Errorf("读取桌面端应用注册失败：%d", status)
+	}
+	return count != 0, nil
+}
+
+func requireOfficialDesktop() error {
 	found, err := officialDesktopInstalled()
-	if err != nil || found {
+	if err != nil {
+		return fmt.Errorf("无法确认当前 Windows 用户的官方桌面版安装：%w", err)
+	}
+	if !found {
+		return errDesktopMissing
+	}
+	return nil
+}
+
+func ensureOfficialDesktop() error {
+	err := requireOfficialDesktop()
+	if !errors.Is(err, errDesktopMissing) {
 		return err
 	}
 	url, _ := windows.UTF16PtrFromString(storePage)
 	if err := windows.ShellExecute(0, nil, url, nil, nil, windows.SW_SHOWNORMAL); err != nil {
-		return fmt.Errorf("请从 https://apps.microsoft.com/detail/9PLM9XGG6VKS 安装 OpenAI 官方应用，然后重新打开助手：%w", err)
+		return fmt.Errorf("%w\nMicrosoft Store 未能自动打开。安装完成后，回到助手再点「安装并配置」。", errDesktopMissing)
 	}
-	return errors.New("已打开 Microsoft Store。请完成 OpenAI 官方应用的安装后，回到助手点「安装并配置」。")
+	return fmt.Errorf("%w\n已打开 Microsoft Store。安装完成后，回到助手再点「安装并配置」。", errDesktopMissing)
 }
 
 func installedHelperPath() (string, error) {
@@ -197,6 +264,6 @@ func runDesktopAction(action string) error {
 	if err := consoleCommand(dest, "connect").Run(); err != nil {
 		return err
 	}
-	fmt.Fprintln(os.Stderr, "请先保存正在进行的任务，然后自行退出并重新打开官方桌面端，在新 Codex 对话中使用此配置。")
+	fmt.Fprintln(os.Stderr, "请打开官方 ChatGPT 桌面版并新建 Codex 对话。如果桌面版已在运行，请先保存任务，退出后重新打开。")
 	return nil
 }

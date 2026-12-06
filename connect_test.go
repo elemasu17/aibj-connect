@@ -25,7 +25,7 @@ func TestManualAuthChoice(t *testing.T) {
 		saved                      pairing
 	}{
 		{"1\n", "", "login", pairing{}}, {"2\n", "", "register", pairing{}}, {"3\n", "", "key", pairing{}},
-		{"\n", "", "login", pairing{}}, {"", "", "", pairing{}}, {"q\n", "", "", pairing{}}, {"0\n", "", "", pairing{}},
+		{"\n", "", "register", pairing{}}, {"", "", "", pairing{}}, {"q\n", "", "", pairing{}}, {"0\n", "", "", pairing{}},
 		{"9\n3\n", "", "key", pairing{}}, {"", "device", "device", pairing{}},
 		{"", "key", "key", pairing{}}, {"", "other", "", pairing{}},
 		{"", "", "key", pairing{Key: "synthetic", Source: "key"}}, {"", "device", "", pairing{Key: "synthetic", Source: "key"}},
@@ -88,11 +88,11 @@ func TestAuthorizedKeyAppliesConfigWithoutSecondApplicationPrompt(t *testing.T) 
 
 func TestConsoleInputDoesNotConsumeTheNextAnswer(t *testing.T) {
 	for _, end := range []string{"\r", "\n", "\r\n"} {
-		in := bufio.NewReader(&consoleInput{source: strings.NewReader("2" + end + "3" + end + "y" + end + "n" + end)})
+		in := bufio.NewReader(&consoleInput{source: strings.NewReader(end + "3" + end + "y" + end + "n" + end)})
 		if method, err := accountKeys(in, io.Discard); err != nil || method != "register" {
 			t.Fatal(method, err)
 		}
-		if group, err := menuKeys(in, io.Discard, []string{"a", "b", "c"}); err != nil || group != 2 {
+		if group, err := menuKeys(in, io.Discard, []string{"a", "b", "c"}, 0); err != nil || group != 2 {
 			t.Fatal(group, err)
 		}
 		if !confirm(in, "first") || confirm(in, "second") {
@@ -234,8 +234,8 @@ func TestActivationCompletesBeforeAutomaticApply(t *testing.T) {
 
 func TestAccountMenuArrows(t *testing.T) {
 	for _, tc := range []struct{ keys, want string }{
-		{"\r", "login"}, {"\x1b[B\r", "register"}, {"\x1b[B\x1bOB\r", "key"},
-		{"\x1b[B\x1b[A\r", "login"}, {"3\r", "key"}, {"3\x1bOA\r", "register"},
+		{"\r", "register"}, {"\x1b[A\r", "login"}, {"\x1bOB\r", "key"},
+		{"\x1b[B\x1b[A\r", "register"}, {"1\r", "login"}, {"2\r", "register"}, {"3\r", "key"}, {"3\x1bOA\r", "register"},
 		{"q", ""}, {"0", ""}, {"\x03", ""}, {"\x04", ""}, {"", ""},
 	} {
 		var out bytes.Buffer
@@ -273,7 +273,7 @@ func TestConsoleGroupSelection(t *testing.T) {
 		{"\r", 12}, {"1\r", 12}, {"2\r", 11}, {"3\r", 9},
 		{"\x1b[B\r", 11}, {"\x1b[B\x1b[B\r", 9}, {"q", 0},
 	} {
-		i, err := menuKeys(bufio.NewReader(strings.NewReader(tc.keys)), io.Discard, wantLabels)
+		i, err := menuKeys(bufio.NewReader(strings.NewReader(tc.keys)), io.Discard, wantLabels, 0)
 		if tc.want == 0 {
 			if !errors.Is(err, errMenuCanceled) {
 				t.Fatal("quit was ignored")

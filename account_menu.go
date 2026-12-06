@@ -19,6 +19,8 @@ var accountOptions = [...]struct{ label, method string }{
 	{"我已有 API Key", "key"},
 }
 
+const defaultAccountOption = 1 // Registration, displayed as option 2.
+
 var errMenuCanceled = errors.New("已退出。稍后可以重新运行助手，选择登录、注册或导入已有 API Key")
 
 func selectAccount(in *bufio.Reader, interactive bool) (string, error) {
@@ -34,18 +36,16 @@ func selectAccount(in *bufio.Reader, interactive bool) (string, error) {
 		}
 	}
 	for {
-		fmt.Fprint(os.Stderr, "输入 1、2 或 3 后回车，直接回车选择登录，Q 退出：")
+		fmt.Fprint(os.Stderr, "输入 1、2 或 3 后回车，直接回车选择注册，Q 退出：")
 		line, err := in.ReadString('\n')
 		if err != nil && len(line) == 0 {
 			return "", errMenuCanceled
 		}
-		switch strings.TrimSpace(line) {
-		case "", "1":
-			return "login", nil
-		case "2":
-			return "register", nil
-		case "3":
-			return "key", nil
+		switch s := strings.TrimSpace(line); s {
+		case "":
+			return accountOptions[defaultAccountOption].method, nil
+		case "1", "2", "3":
+			return accountOptions[s[0]-'1'].method, nil
 		case "q", "Q", "0":
 			return "", errMenuCanceled
 		}
@@ -54,16 +54,15 @@ func selectAccount(in *bufio.Reader, interactive bool) (string, error) {
 
 func accountKeys(in *bufio.Reader, out io.Writer) (string, error) {
 	labels := []string{accountOptions[0].label, accountOptions[1].label, accountOptions[2].label}
-	selected, err := menuKeys(in, out, labels)
+	selected, err := menuKeys(in, out, labels, defaultAccountOption)
 	if err != nil {
 		return "", err
 	}
 	return accountOptions[selected].method, nil
 }
 
-func menuKeys(in *bufio.Reader, out io.Writer, labels []string) (int, error) {
+func menuKeys(in *bufio.Reader, out io.Writer, labels []string, selected int) (int, error) {
 	fmt.Fprint(out, "上下方向键或数字选择，回车确认，Q 退出。\r\n")
-	selected := 0
 	render := func() {
 		fmt.Fprintf(out, "\r> %d. %s            ", selected+1, labels[selected])
 	}
@@ -172,7 +171,7 @@ func selectDeviceGroup(in *bufio.Reader, interactive bool) (int, error) {
 	fd := int(os.Stdin.Fd())
 	if state, err := term.MakeRaw(fd); err == nil {
 		defer term.Restore(fd, state)
-		selected, err := menuKeys(in, os.Stderr, labels)
+		selected, err := menuKeys(in, os.Stderr, labels, 0)
 		if err != nil {
 			return 0, err
 		}

@@ -296,6 +296,9 @@ func run() error {
 			fmt.Fprintln(os.Stdout, "ready")
 			return nil
 		}
+		if e := requireOfficialDesktop(); e != nil {
+			return e
+		}
 	}
 	if e = os.MkdirAll(work, 0700); e != nil {
 		return e
@@ -471,6 +474,6 @@ func setupGateway(ctx context.Context, action, config, state string, options set
 	if e = relay.probe(ctx, key, selected); e != nil {
 		return fmt.Errorf("模型探测失败，已保留本机关联，可运行 test 重试: %w", e)
 	}
-	fmt.Fprintln(os.Stderr, "网关流式响应已完成。打开桌面端新 Codex 对话后可再发送 OK 验证实际客户端。")
+	fmt.Fprintln(os.Stderr, "网关流式响应测试通过。要验证 Codex 桌面端，请在官方桌面版中新建 Codex 对话并发送 OK。")
 	return nil
 }
