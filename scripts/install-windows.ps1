@@ -12,6 +12,12 @@ param(
     [switch]$VerifyOnly
 )
 $ErrorActionPreference = 'Stop'
+if (!$VerifyOnly -and $Action -eq 'connect') {
+    $build = (Get-ItemProperty -LiteralPath 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion' -Name CurrentBuildNumber).CurrentBuildNumber
+    if ([int]$build -lt 19041) {
+        throw 'The desktop app requires 64-bit Windows 10 (build 19041 or later) or Windows 11. Upgrade Windows or use another computer.'
+    }
+}
 $url = '@ZIP_URL@'
 $expected = '@ZIP_SHA256@'
 if ($expected -cnotmatch '^[0-9a-f]{64}$') { throw 'Use install-windows.ps1 from the packaged release.' }

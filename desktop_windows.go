@@ -17,11 +17,7 @@ import (
 	"golang.org/x/sys/windows"
 )
 
-const (
-	storeFamily  = "OpenAI.Codex_2p2nqsd0c76g0"
-	storePage    = "ms-windows-store://pdp/?ProductId=9PLM9XGG6VKS"
-	storeWebPage = "https://apps.microsoft.com/detail/9PLM9XGG6VKS"
-)
+const storeFamily = "OpenAI.Codex_2p2nqsd0c76g0"
 
 var (
 	systemKernel     = windows.NewLazySystemDLL("kernel32.dll")
@@ -32,10 +28,11 @@ var (
 	getOrigin        = windows.NewLazySystemDLL("kernelbase.dll").NewProc("GetStagedPackageOrigin")
 	copyFile         = systemKernel.NewProc("CopyFileW")
 
-	errDesktopMissing = errors.New("当前 Windows 用户尚未安装官方 ChatGPT 桌面版（内含 Codex）。请从 Microsoft Store 安装：" + storeWebPage)
+	desktopDownload   = desktopMSIXURL(runtime.GOARCH)
+	errDesktopMissing = errors.New("当前 Windows 用户尚未安装官方 ChatGPT 桌面版（内含 Codex）。请下载并双击安装 OpenAI 官方安装包。\n" + desktopDownload)
 )
 
-// Require a Store main package with an app registered for the current user.
+// OpenAI's direct MSIX is also Store-signed. Keep checking the package and user registration.
 func officialDesktopInstalled() (bool, error) {
 	for _, api := range []*windows.LazyProc{listPackages, openPackageInfo, closePackageInfo, getAppIDs, getOrigin} {
 		if err := api.Find(); err != nil {
@@ -83,7 +80,7 @@ func officialDesktopInstalled() (bool, error) {
 			continue
 		}
 		if status != 0 {
-			return false, fmt.Errorf("核对桌面端的 Microsoft Store 来源失败：%d", status)
+			return false, fmt.Errorf("核对官方桌面版的安装包来源失败：%d", status)
 		}
 		const packageOriginStore = 3
 		if origin == packageOriginStore {
@@ -131,6 +128,12 @@ func packageHasApp(name *uint16) (bool, error) {
 }
 
 func requireOfficialDesktop() error {
+	if desktopDownload == "" {
+		return errors.New("助手支持 x64 和 ARM64 版 Windows。")
+	}
+	if windows.RtlGetVersion().BuildNumber < 19041 {
+		return errors.New("官方桌面版需要 Windows 10（内部版本 19041 或更高）或 Windows 11。请升级系统或换用符合要求的电脑")
+	}
 	found, err := officialDesktopInstalled()
 	if err != nil {
 		return fmt.Errorf("无法确认当前 Windows 用户的官方桌面版安装：%w", err)
@@ -139,18 +142,6 @@ func requireOfficialDesktop() error {
 		return errDesktopMissing
 	}
 	return nil
-}
-
-func ensureOfficialDesktop() error {
-	err := requireOfficialDesktop()
-	if !errors.Is(err, errDesktopMissing) {
-		return err
-	}
-	url, _ := windows.UTF16PtrFromString(storePage)
-	if err := windows.ShellExecute(0, nil, url, nil, nil, windows.SW_SHOWNORMAL); err != nil {
-		return fmt.Errorf("%w\nMicrosoft Store 未能自动打开。安装完成后，回到助手再点「安装并配置」。", errDesktopMissing)
-	}
-	return fmt.Errorf("%w\n已打开 Microsoft Store。安装完成后，回到助手再点「安装并配置」。", errDesktopMissing)
 }
 
 func installedHelperPath() (string, error) {
@@ -238,6 +229,10 @@ func runDesktopAction(action string) error {
 		return consoleCommand(source, strings.TrimPrefix(action, "gui-")).Run()
 	}
 	preflight := consoleCommand(source, "detect")
+	if action == "prepare-desktop" {
+		preflight.Stdin = nil
+		preflight.SysProcAttr = &syscall.SysProcAttr{CreationFlags: windows.CREATE_NO_WINDOW}
+	}
 	var output bytes.Buffer
 	preflight.Stdout = &output
 	if err := preflight.Run(); err != nil {
@@ -247,7 +242,10 @@ func runDesktopAction(action string) error {
 	if status != "ready" && status != "configured" {
 		return errors.New("无法确认 Codex 配置状态")
 	}
-	if err := ensureOfficialDesktop(); err != nil {
+	if action == "prepare-desktop" {
+		return prepareDesktop()
+	}
+	if err := requireOfficialDesktop(); err != nil {
 		return err
 	}
 	if status == "configured" {

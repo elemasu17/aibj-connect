@@ -16,6 +16,21 @@ try {
     Expand-Archive -LiteralPath $zip -DestinationPath $temp
     $root = Join-Path $temp 'aibj-codex-windows'
     $gui = Join-Path $root 'AIBJ Codex Connect.exe'
+    # Exercise the legacy OS branch without starting a download or a helper.
+    & {
+        function Get-ItemProperty {
+            param($LiteralPath, $Name)
+            if ($LiteralPath -ne 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion' -or $Name -ne 'CurrentBuildNumber') {
+                throw 'Unexpected Windows build lookup.'
+            }
+            @{ CurrentBuildNumber = '7601' }
+        }
+        foreach ($entry in @($bootstrap, (Join-Path $root 'install-windows.ps1'))) {
+            $refused = $false
+            try { & $entry } catch { $refused = $_.Exception.Message -like '*requires 64-bit Windows 10 (build 19041 or later)*' }
+            if (!$refused) { throw "Missing Windows 7 compatibility message: $entry" }
+        }
+    }
     # Run the public scripts end to end with an argument recorder instead of the real helper.
     $fixture = Join-Path $temp 'fixture\aibj-codex-windows'
     $bin = New-Item -ItemType Directory -Path (Join-Path $fixture 'bin') -Force
@@ -25,6 +40,11 @@ try {
 using System;
 public class GroupArgv {
     public static int Main(string[] argv) {
+        if (argv.Length == 0) return 0;
+        if (String.Join(" ", argv) == "detect") {
+            Console.WriteLine("configured");
+            return 0;
+        }
         if (String.Join(" ", argv) != "test -group stable015") return 4;
         Console.WriteLine("group argument received");
         return 0;
@@ -42,6 +62,49 @@ public class GroupArgv {
     (Get-Content -Raw -LiteralPath $bootstrap).Replace($realHash, $fixtureHash) | Set-Content -Encoding UTF8 $fixtureStart
     $receipt = & $fixtureStart -Archive $fixtureZip -Action test -Group stable015
     if ($LASTEXITCODE -ne 0 -or $receipt -ne 'group argument received') { throw 'Group did not reach the helper.' }
+    # The default batch entry must work without a PowerShell file.
+    $batchDir = New-Item -ItemType Directory -Path (Join-Path $temp 'batch')
+    Copy-Item -LiteralPath (Join-Path $root 'install-windows.cmd') -Destination $batchDir.FullName
+    Copy-Item -LiteralPath $probe -Destination (Join-Path $batchDir.FullName 'AIBJ Codex Connect.exe')
+    & (Join-Path $batchDir.FullName 'install-windows.cmd')
+    if ($LASTEXITCODE -ne 0) { throw 'Default batch entry did not run the native launcher.' }
+
+    # No network, elevation, real app installation or credential access.
+    & {
+        $state = @{ installed = $false; downloads = 0 }
+        $expectedArch = if ($arch -eq 'amd64') { 'x64' } else { 'arm64' }
+        function Get-AppxPackage {
+            param($Name)
+            if ($state.installed) {
+                [pscustomobject]@{ PackageFamilyName = 'OpenAI.Codex_2p2nqsd0c76g0'; SignatureKind = 'Store'; Status = 'Ok' }
+            }
+        }
+        function Invoke-WebRequest {
+            param($Uri, $OutFile, [switch]$UseBasicParsing, $MaximumRedirection)
+            if ($Uri -cne "https://persistent.oaistatic.com/codex-app-prod/ChatGPT-$expectedArch.msix" -or $MaximumRedirection -ne 0) {
+                throw "Unexpected download: $Uri"
+            }
+            $state.downloads++
+            $state.path = $OutFile
+            $mock = New-Item -ItemType Directory -Path (Join-Path $temp 'mock')
+            $xml = '<Package><Identity Name="OpenAI.Codex" ProcessorArchitecture="' + $expectedArch + '" Publisher="CN=50BDFD77-8903-4850-9FFE-6E8522F64D5B"/></Package>'
+            Set-Content -Encoding ASCII -LiteralPath (Join-Path $mock.FullName 'AppxManifest.xml') -Value $xml
+            Add-Type -AssemblyName System.IO.Compression.FileSystem
+            [IO.Compression.ZipFile]::CreateFromDirectory($mock.FullName, $OutFile)
+        }
+        function Add-AppxPackage {
+            param($Path)
+            if ($Path -ne $state.path -or !(Test-Path -LiteralPath $Path)) { throw 'Unexpected MSIX.' }
+            $state.installed = $true
+        }
+        function Start-Process { throw 'Unexpected process or elevation.' }
+        foreach ($attempt in 1,2) {
+            & (Join-Path $fixture 'install-windows.ps1')
+            if ($LASTEXITCODE -ne 0 -or !$state.installed -or $state.downloads -ne 1 -or (Test-Path -LiteralPath $state.path)) {
+                throw 'Direct MSIX install, repeat detection or cleanup failed.'
+            }
+        }
+    }
     $p = Start-Process -FilePath $gui -ArgumentList '--self-test' -Wait -PassThru
     if ($p.ExitCode -ne 0) { throw 'Windows window self-test failed.' }
     Remove-Item -LiteralPath (Join-Path $root 'install-windows.ps1')

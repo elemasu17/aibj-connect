@@ -10,6 +10,12 @@ param(
     [switch]$Reconfigure
 )
 $ErrorActionPreference = 'Stop'
+if ($Action -eq 'connect' -or $Action -eq 'provision-media') {
+    $build = (Get-ItemProperty -LiteralPath 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion' -Name CurrentBuildNumber).CurrentBuildNumber
+    if ([int]$build -lt 19041) {
+        throw 'The desktop app requires 64-bit Windows 10 (build 19041 or later) or Windows 11. Upgrade Windows or use another computer.'
+    }
+}
 $family = 'OpenAI.Codex_2p2nqsd0c76g0'
 $arch = $env:PROCESSOR_ARCHITEW6432
 if (!$arch) { $arch = $env:PROCESSOR_ARCHITECTURE }
@@ -50,10 +56,34 @@ function Assert-MediaIdentity([string]$path) {
         if ("OpenAI.Codex_$pub" -cne $family) { throw 'Unexpected MSIX publisher.' }
     } finally { $zip.Dispose() }
 }
-$msix = Join-Path $PSScriptRoot "media\ChatGPT-$msixArch.msix"
+$msixName = "ChatGPT-$msixArch.msix"
+$msix = Join-Path $PSScriptRoot "media\$msixName"
 $license = Join-Path $PSScriptRoot 'media\ChatGPT-License.xml'
+$downloadBase = 'https://persistent.oaistatic.com/codex-app-prod'
+$licenseUrl = "$downloadBase/ChatGPT-License.xml"
+function Install-ChatGPTForCurrentUser {
+    $url = "$downloadBase/$msixName"
+    $tempDir = Join-Path ([IO.Path]::GetTempPath()) ('aibj-chatgpt-' + [guid]::NewGuid().ToString('N'))
+    $protocol = [Net.ServicePointManager]::SecurityProtocol
+    [void][IO.Directory]::CreateDirectory($tempDir)
+    try {
+        $package = Join-Path $tempDir $msixName
+        Write-Host "Downloading the official ChatGPT desktop app from $url"
+        # Avoid slow per-chunk progress updates in Windows PowerShell 5.1.
+        $ProgressPreference = 'SilentlyContinue'
+        [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
+        Invoke-WebRequest -Uri $url -OutFile $package -UseBasicParsing -MaximumRedirection 0
+        Assert-MediaIdentity $package
+        Add-AppxPackage -Path $package
+    } catch {
+        throw "ChatGPT installation failed. $($_.Exception.Message) For offline installation, save $url and $licenseUrl in the extracted helper's media folder and run install-windows.ps1 again."
+    } finally {
+        [Net.ServicePointManager]::SecurityProtocol = $protocol
+        Remove-Item -LiteralPath $tempDir -Recurse -Force
+    }
+}
 if ($Action -eq 'provision-media') {
-    if (!(Test-Path -LiteralPath $license -PathType Leaf)) { throw 'Original ChatGPT-License.xml is required beside the MSIX.' }
+    if (!(Test-Path -LiteralPath $license -PathType Leaf)) { throw "Save $licenseUrl beside the MSIX in media." }
     Assert-MediaIdentity $msix
     # Windows validates the package signature and offline license on provisioning.
     Add-AppxProvisionedPackage -Online -PackagePath $msix -LicensePath $license -Regions all | Out-Null
@@ -88,16 +118,14 @@ if ($Action -eq 'connect') {
     if (!$pkg) {
         if (Test-Path -LiteralPath $msix) {
             Assert-MediaIdentity $msix
-            if (!(Test-Path -LiteralPath $license)) { throw 'Missing media\ChatGPT-License.xml.' }
+            if (!(Test-Path -LiteralPath $license -PathType Leaf)) { throw "Save $licenseUrl beside the MSIX in media." }
             # Only device provisioning elevates. Pairing continues under the original user.
             $arg = '-NoProfile -File "' + $PSCommandPath + '" -Action provision-media'
             $proc = Start-Process -FilePath powershell.exe -Verb RunAs -ArgumentList $arg -Wait -PassThru
             if ($proc.ExitCode -ne 0) { throw 'Offline package provisioning failed.' }
             if (!(Get-CodexPackage)) { Add-AppxPackage -Path $msix }
         } else {
-            if (!(Get-Command winget.exe -ErrorAction SilentlyContinue)) { throw 'Supply the original MSIX and license in media/, or install Windows App Installer.' }
-            & winget.exe install --id 9PLM9XGG6VKS -s msstore
-            if ($LASTEXITCODE -ne 0) { throw 'Store install failed. Place the original MSIX and license in media/ and rerun.' }
+            Install-ChatGPTForCurrentUser
         }
         $pkg = Get-CodexPackage
         if (!$pkg) { throw 'Store-signed desktop package unavailable for this user. Sign out and back in after provisioning, then rerun.' }

@@ -10,19 +10,27 @@
 
 ## 开始使用
 
-1. **下载并打开助手。** 在[助手下载页](https://aibj.cc/codex#download)选择自己的系统。Mac 解压后打开 `AIBJ Codex Connect.app`。Windows 先解压整个文件夹，再打开 `AIBJ Codex Connect.exe`。
+**Windows 版需要** 64 位 Windows 10（内部版本 19041 或更高）或 Windows 11，支持 x64 和 ARM64。按 `Win + R`，输入 `winver` 查看版本。Windows 7 无法运行助手和官方桌面版，请升级系统或换用符合要求的电脑。
+
+1. **下载并打开助手。** 在[助手下载页](https://aibj.me/codex#download)选择自己的系统。Mac 解压后打开 `AIBJ Codex Connect.app`。Windows 先解压整个文件夹，再打开 `AIBJ Codex Connect.exe`。
 2. **点「安装并配置」。** 先保存正在进行的 Codex 工作。如果电脑上还没有官方桌面版，按提示安装。助手会先备份你原来的 Codex 设置。
 3. **用 AI比价账号接入。** 在浏览器里登录或注册，确认授权后回到助手。已经有 AI比价 API 密钥的用户，也可以在助手里选择用密钥接入。
 4. **开始第一段对话。** 配置完成后，重新打开桌面版，在 Codex 里选一个文件夹，新建对话，告诉它你想做什么。
 
-首次打开遇到系统提示？查看对应的图文指引：[Mac 首次打开帮助](https://aibj.cc/codex#mac-help) · [Windows 下载与打开帮助](https://aibj.cc/codex#windows-help)。
+**Windows 版 ChatGPT 可以直接从 OpenAI 下载，无需打开 Microsoft Store。** 如果还没安装，点「安装并配置」，助手会自动选择安装包并显示下载进度。校验通过后，在 Windows 弹出的窗口点「安装」。助手检测到安装完成后会自动继续配置。
+
+如果下载失败，可以手动选择 [x64（Intel 或 AMD）](https://persistent.oaistatic.com/codex-app-prod/ChatGPT-x64.msix) 或 [ARM64（如骁龙）](https://persistent.oaistatic.com/codex-app-prod/ChatGPT-arm64.msix)。双击下载好的 `.msix` 文件，安装后回到助手再点「安装并配置」。
+
+首次打开遇到系统提示？查看对应的图文指引：[Mac 首次打开帮助](https://aibj.me/codex#mac-help) · [Windows 下载与打开帮助](https://aibj.me/codex#windows-help)。
 
 要确认 Codex 能否正常回复，可以点助手里的「测试连接」。确认后会发送一条简短消息，可能消耗少量余额。查看余额或兑换充值码，请点「账户与额度」。
 
-## 改用脚本安装
+## 改用命令安装
 
-先保存正在进行的 Codex 工作，然后在[助手下载页](https://aibj.cc/codex#download)选择系统，展开脚本安装选项。页面提供下载并校验脚本的命令。每个版本的文件校验值见 [GitHub 发布记录](https://github.com/elemasu17/aibj-connect/releases)中的 `SHA256SUMS`。
+先保存正在进行的 Codex 工作，然后在[助手下载页](https://aibj.me/codex#download)选择系统，打开命令安装选项。命令会下载并校验助手压缩包。每个版本的文件校验值见 [GitHub 发布记录](https://github.com/elemasu17/aibj-connect/releases)中的 `SHA256SUMS`。
 
-如果 Windows 提示「禁止运行脚本」，请保留当前设置，按页面上的手动步骤接入。[Windows 安装帮助](https://aibj.cc/codex#windows-help)
+如果 Windows 提示「禁止运行脚本」，请保留当前设置，解压完整的助手 ZIP 后双击 `AIBJ Codex Connect.exe`，这个入口无需运行 PowerShell 脚本。[Windows 安装帮助](https://aibj.me/codex#windows-help)
+
+如果双击 MSIX 无法安装，或目标电脑无法下载，可在另一台电脑下载对应的安装包和 [OpenAI 离线许可证](https://persistent.oaistatic.com/codex-app-prod/ChatGPT-License.xml)。保留原文件名，把两个文件放进解压后的助手 `media` 文件夹，再运行 `install-windows.cmd`。离线安装需要管理员确认，可能需要注销后重新登录。详见 [OpenAI Windows 部署指南](https://learn.chatgpt.com/docs/enterprise/windows-deployment#install-from-an-offline-package)。
 
 [开源许可](LICENSE) · [安全反馈](SECURITY.md)

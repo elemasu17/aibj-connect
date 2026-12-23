@@ -149,8 +149,23 @@ func openHelper(path, action string) error {
 }
 func windowProc(hwnd uintptr, event uint32, w, l uintptr) uintptr {
 	switch event {
+	case wmSetup:
+		select {
+		case update := <-updates:
+			updateSetup(hwnd, update)
+		default:
+		}
+		return 0
 	case 0x111: // WM_COMMAND
 		id := int(w & 0xffff)
+		if id == 1 {
+			startSetup(hwnd)
+			return 0
+		}
+		if setupCancel != nil && (id == 2 || id == 3) {
+			message(hwnd, "请先完成或取消安装，再测试连接或恢复配置。")
+			return 0
+		}
 		if id == accountButtonID {
 			const url = "https://z.aibj.cc/redeem"
 			result := "已在浏览器中打开账户与额度。"
@@ -169,6 +184,9 @@ func windowProc(hwnd uintptr, event uint32, w, l uintptr) uintptr {
 		}
 		return 0
 	case 2: // WM_DESTROY
+		if setupCancel != nil {
+			setupCancel()
+		}
 		user32.NewProc("PostQuitMessage").Call(0)
 		return 0
 	}
@@ -196,7 +214,7 @@ func main() {
 		os.Exit(1)
 	}
 	hwnd, _, _ := createWindow.Call(0, ptr(class.ClassName), ptr(wide("AIBJ Codex Connect")), 0xcA0000,
-		0x80000000, 0x80000000, 505, 222, 0, 0, instance, 0)
+		0x80000000, 0x80000000, 505, 243, 0, 0, instance, 0)
 	if hwnd == 0 {
 		os.Exit(1)
 	}
@@ -211,11 +229,18 @@ func main() {
 		os.Exit(1)
 	}
 	for i, label := range []string{"安装并配置", "测试连接", "恢复配置"} {
-		if control(hwnd, "BUTTON", label, 0x10000, 24+uintptr(i*151), 80, 140, 36, uintptr(i+1)) == 0 {
+		button := control(hwnd, "BUTTON", label, 0x10000, 24+uintptr(i*151), 80, 140, 36, uintptr(i+1))
+		if button == 0 {
 			os.Exit(1)
 		}
+		if i == 0 {
+			setupButton = button
+		}
 	}
-	status = control(hwnd, "STATIC", "安装、测试和恢复操作将在系统终端中进行。", 0, 24, 135, 445, 28, 0)
+	status = control(hwnd, "STATIC", "未安装 ChatGPT 时，助手会从 OpenAI 下载安装包。", 0, 24, 133, 445, 38, 0)
+	windows.NewLazySystemDLL("comctl32.dll").NewProc("InitCommonControls").Call()
+	progressBar = control(hwnd, "msctls_progress32", "", 1, 24, 172, 442, 12, 0)
+	user32.NewProc("ShowWindow").Call(progressBar, 0)
 	user32.NewProc("ShowWindow").Call(hwnd, 1)
 	user32.NewProc("UpdateWindow").Call(hwnd)
 	if len(os.Args) == 2 && os.Args[1] == "--self-test" {
@@ -240,8 +265,12 @@ func main() {
 				os.Exit(2)
 			}
 		}
-		if status == 0 || gotSmall != smallIcon || gotLarge != largeIcon {
+		if status == 0 || progressBar == 0 || setupButton == 0 || gotSmall != smallIcon || gotLarge != largeIcon {
 			os.Exit(2)
+		}
+		updateSetup(hwnd, setupUpdate{percent: 42, text: "正在下载 ChatGPT"})
+		if n, _, _ := sendMessage.Call(progressBar, 0x408, 0, 0); n != 42 { // PBM_GETPOS
+			os.Exit(5)
 		}
 		return
 	}

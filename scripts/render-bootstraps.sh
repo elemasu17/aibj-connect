@@ -20,7 +20,7 @@ for platform in darwin windows; do
   archive="aibj-codex-$platform.zip"
   digest="$(/usr/bin/shasum -a 256 "$archives/$archive" | /usr/bin/awk '{print $1}')"
   url=''
-  if [[ "$tag" != --local ]]; then url="https://aibj.cc/downloads/codex/$tag/$archive"; fi
+  if [[ "$tag" != --local ]]; then url="https://aibj.me/downloads/codex/$tag/$archive"; fi
   script=install-windows.ps1
   if [[ "$platform" == darwin ]]; then script=install-macos.sh; fi
   sed -e "s|@ZIP_URL@|$url|g" -e "s|@ZIP_SHA256@|$digest|g" "$templates/$script" > "$out/$script"

@@ -203,7 +203,7 @@ func run() error {
 		return errors.New("使用发布包内的安装脚本，或执行 connect / test / undo")
 	}
 	action := os.Args[1]
-	if isGUIAction(action) {
+	if isGUIAction(action) || action == "prepare-desktop" {
 		if len(os.Args) != 2 {
 			return errors.New("图形助手操作不接受额外参数")
 		}

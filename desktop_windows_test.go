@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"errors"
 	"os"
 	"path/filepath"
@@ -9,8 +10,23 @@ import (
 	"testing"
 )
 
+func TestWindowsRejectUnsignedMSIX(t *testing.T) {
+	arch := map[string]string{"amd64": "x64", "arm64": "arm64"}[runtime.GOARCH]
+	path := filepath.Join(t.TempDir(), "ChatGPT-"+arch+".msix")
+	if err := os.WriteFile(path, fakeMSIX(t, arch, msixPublisher), 0600); err != nil {
+		t.Fatal(err)
+	}
+	// A plausible manifest must fail signature verification. Cancel before
+	// the shell handoff as a safeguard if Windows unexpectedly accepts it.
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	if err := verifyAndOpenMSIX(ctx, path); err == nil || !strings.Contains(err.Error(), "数字签名校验失败") {
+		t.Fatalf("unsigned MSIX: %v", err)
+	}
+}
+
 func TestWindowsDesktopPackageRegistration(t *testing.T) {
-	// Both a Store install and a clean Windows runner must be readable without elevation.
+	// Reading the registered app must work without elevation, including on a clean runner.
 	if _, err := officialDesktopInstalled(); err != nil {
 		t.Fatal(err)
 	}
@@ -22,7 +38,7 @@ func TestWindowsConnectRequiresDesktop(t *testing.T) {
 		t.Fatal(err)
 	}
 	if installed {
-		t.Skip("requires a Windows user without the Store app")
+		t.Skip("requires a Windows user without the desktop app")
 	}
 	dir := t.TempDir()
 	t.Setenv("CODEX_HOME", filepath.Join(dir, "codex"))
@@ -31,8 +47,8 @@ func TestWindowsConnectRequiresDesktop(t *testing.T) {
 	t.Cleanup(func() { os.Args = args })
 	for _, action := range []string{"connect", "connect-wrapper"} {
 		os.Args = []string{"aibj-connect", action, "-yes", "-auth", "invalid"}
-		if err := run(); !errors.Is(err, errDesktopMissing) {
-			t.Fatalf("%s: wanted Store installation guidance, got %v", action, err)
+		if err := run(); !errors.Is(err, errDesktopMissing) || !strings.Contains(err.Error(), desktopMSIXURL(runtime.GOARCH)) {
+			t.Fatalf("%s: wanted direct MSIX installation guidance, got %v", action, err)
 		}
 	}
 	if entries, err := os.ReadDir(dir); err != nil || len(entries) != 0 {
