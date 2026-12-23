@@ -247,11 +247,14 @@ func TestAccountMenuArrows(t *testing.T) {
 }
 
 func TestBrowserAccountIntent(t *testing.T) {
+	if accountURL != "https://z.aibj.me/redeem" || completionURL != "https://aibj.me/codex/complete" {
+		t.Fatalf("incorrect completion or account link: %s, %s", completionURL, accountURL)
+	}
 	const code = "ABCD-EFGH-IJKL"
 	for _, tc := range []struct{ method, query string }{
 		{"login", "?group=12&groups=1&intent=login"}, {"register", "?group=12&groups=1&intent=register"}, {"device", "?group=12&groups=1"}, {"unknown", "?group=12&groups=1"},
 	} {
-		want := relayOrigin + "/codex/connect" + tc.query + "#" + code
+		want := "https://z.aibj.me/codex/connect" + tc.query + "#" + code
 		if got := pairingURL(tc.method, code, 12); got != want {
 			t.Errorf("%s: got %q, want %q", tc.method, got, want)
 		}
@@ -364,7 +367,7 @@ func TestManualKey(t *testing.T) {
 
 func TestDeviceGroups(t *testing.T) {
 	const code = "ABCD-EFGH-IJKL"
-	if pairingURL("login", code, 0) != relayOrigin+"/codex/connect?intent=login#"+code {
+	if pairingURL("login", code, 0) != "https://z.aibj.me/codex/connect?intent=login#"+code {
 		t.Fatal("legacy link must keep the pending session's original group")
 	}
 	for _, tc := range []struct {

@@ -4,4 +4,4 @@ Privately report a security issue using GitHub's [private vulnerability reportin
 
 Include the affected release, OS, expected behavior, observed result and a reproduction that uses synthetic data. Keep API keys, email links and verification codes, device pairing secrets, usernames, and unredacted configuration backups out of attachments.
 
-If a real device key was exposed, revoke it immediately in the account's key page at [z.aibj.cc](https://z.aibj.cc/). Local undo restores the previous Codex configuration. Server-side revocation stops further use of the device key.
+If a real device key was exposed, revoke it immediately in the account's key page at [z.aibj.me](https://z.aibj.me/). Local undo restores the previous Codex configuration. Server-side revocation stops further use of the device key.

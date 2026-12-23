@@ -23,7 +23,7 @@ If the download fails, choose [x64 (Intel or AMD)](https://persistent.oaistatic.
 
 If your computer shows a warning when you first open the helper, follow the guide for your system. [Mac first-open guide](https://aibj.me/codex#mac-help) · [Windows download and setup help](https://aibj.me/codex#windows-help)
 
-To check whether Codex can reply, select “测试连接” (Test connection). Once you confirm, the helper sends a short message that may use a small amount of credit. To check your balance or redeem a code, select “账户与额度” (Account and credits).
+To check whether Codex can reply, select “测试连接” (Test connection). Once you confirm, the helper sends a short message that may use a small amount of credit. To check your balance or redeem a code, select [“账户与额度” (Account and credits)](https://z.aibj.me/redeem).
 
 ## Install from the command line
 

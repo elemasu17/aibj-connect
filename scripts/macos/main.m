@@ -25,7 +25,7 @@
 }
 
 - (void)openAccount:(NSButton *)sender {
-    NSURL *url = [NSURL URLWithString:@"https://z.aibj.cc/redeem"];
+    NSURL *url = [NSURL URLWithString:@"https://z.aibj.me/redeem"];
     self.status.stringValue = self.openBrowser(url) ? @"已在浏览器中打开账户与额度。"
         : [@"请在浏览器中打开 " stringByAppendingString:url.absoluteString];
 }
@@ -82,7 +82,7 @@
         __block NSURL *opened = nil;
         self.openBrowser = ^BOOL(NSURL *url) { opened = url; return YES; };
         [account performClick:nil];
-        if (![opened.absoluteString isEqualToString:@"https://z.aibj.cc/redeem"] ||
+        if (![opened.absoluteString isEqualToString:@"https://z.aibj.me/redeem"] ||
             !NSContainsRect(self.window.contentView.bounds, account.frame) ||
             account.fittingSize.width > NSWidth(account.frame)) exit(4);
         for (NSView *sibling in self.window.contentView.subviews) {

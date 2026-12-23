@@ -195,7 +195,7 @@ func selectDeviceGroup(in *bufio.Reader, interactive bool) (int, error) {
 }
 
 func pairingURL(method, code string, group int) string {
-	u, _ := url.Parse(relayOrigin + "/codex/connect")
+	u, _ := url.Parse(accountOrigin + "/codex/connect")
 	query := u.Query()
 	if group != 0 {
 		query.Set("groups", "1")

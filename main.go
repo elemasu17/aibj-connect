@@ -84,7 +84,7 @@ func hiddenKey() ([]byte, error) {
 	if !term.IsTerminal(fd) {
 		return nil, errors.New("请在交互式终端输入密钥")
 	}
-	fmt.Fprint(os.Stderr, "粘贴 z.aibj.cc API key 后回车（屏幕隐藏输入），留空取消：")
+	fmt.Fprint(os.Stderr, "粘贴 "+accountOrigin+" 的 API Key 后回车（屏幕隐藏输入），留空取消：")
 	key, e := term.ReadPassword(fd)
 	fmt.Fprintln(os.Stderr)
 	if e != nil {
@@ -172,8 +172,11 @@ func openBrowser(u string) error {
 	return exec.Command("rundll32.exe", "url.dll,FileProtocolHandler", u).Run()
 }
 
-const completionURL = "https://aibj.cc/codex/complete"
-const accountURL = "https://z.aibj.cc/redeem"
+const (
+	completionURL = "https://aibj.me/codex/complete"
+	accountOrigin = "https://z.aibj.me"
+	accountURL    = accountOrigin + "/redeem"
+)
 
 func main() {
 	e := run()
@@ -271,7 +274,7 @@ func run() error {
 				return err
 			}
 			if !known {
-				fmt.Fprintln(os.Stderr, message+" 请在桌面端新建 Codex 对话，确认提供方和模型，发送一句简短提问，再到 z.aibj.cc 用量记录核对请求时间及模型。此次测试需使用你现有提供方的凭据。")
+				fmt.Fprintln(os.Stderr, message+" 请在桌面端新建 Codex 对话，确认提供方和模型，发送一句简短提问，再到 "+accountOrigin+" 用量记录核对请求时间及模型。此次测试需使用你现有提供方的凭据。")
 				return nil
 			}
 		}
@@ -384,7 +387,7 @@ func setupGateway(ctx context.Context, action, config, state string, options set
 			fmt.Fprintln(os.Stderr, "已找到本机授权，继续用原密钥配置 Codex。")
 			key = saved.Key
 		case method == "key":
-			fmt.Fprintln(os.Stderr, "已有 API Key 会沿用原分组。请在 https://z.aibj.cc 的「API 密钥」核对这把密钥的分组。")
+			fmt.Fprintln(os.Stderr, "已有 API Key 会沿用原分组。请在 "+accountOrigin+" 的「API 密钥」核对这把密钥的分组。")
 			groupOK := confirm(in, "使用这把密钥及其现有分组？")
 			key, models, e = importKey(ctx, relay, v, groupOK, hiddenKey)
 		default:
@@ -407,7 +410,7 @@ func setupGateway(ctx context.Context, action, config, state string, options set
 				key, e = relay.pairWithBrowser(ctx, v, method, groupID, showLocalPage, showLegacy, fallback, wait)
 			}
 			if errors.Is(e, httpStatus(404)) {
-				return errors.New("官网暂未开放设备配对。请在 https://z.aibj.cc 登录或注册，在「API 密钥」中选择所需分组并创建密钥，或使用已有密钥。重新运行助手后选择「我已有 API Key」")
+				return errors.New("官网暂未开放设备配对。请在 " + accountOrigin + " 登录或注册，在「API 密钥」中选择所需分组并创建密钥，或使用已有密钥。重新运行助手后选择「我已有 API Key」")
 			}
 		}
 	} else {

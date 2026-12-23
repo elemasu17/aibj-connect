@@ -167,7 +167,7 @@ func windowProc(hwnd uintptr, event uint32, w, l uintptr) uintptr {
 			return 0
 		}
 		if id == accountButtonID {
-			const url = "https://z.aibj.cc/redeem"
+			const url = "https://z.aibj.me/redeem"
 			result := "已在浏览器中打开账户与额度。"
 			if err := openBrowser(url); err != nil {
 				result = "请在浏览器中打开 " + url
@@ -247,7 +247,7 @@ func main() {
 		var opened string
 		openBrowser = func(url string) error { opened = url; return nil }
 		sendMessage.Call(account, 0xf5, 0, 0) // BM_CLICK
-		if opened != "https://z.aibj.cc/redeem" {
+		if opened != "https://z.aibj.me/redeem" {
 			os.Exit(4)
 		}
 		gotSmall, _, _ := sendMessage.Call(hwnd, wmGetIcon, iconSmall, 0)

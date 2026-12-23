@@ -68,7 +68,7 @@ func TestLocalPairLifecycle(t *testing.T) {
 				if method == "device" {
 					expectedIntent = ""
 				}
-				if e != nil || u.Host != "z.aibj.cc" || u.Scheme != "https" || u.Path != "/codex/connect" || u.Query().Get("intent") != expectedIntent || u.Query().Get("local") != "1" || u.Query().Get("group") != "11" || u.Query().Get("groups") != "1" || u.Fragment != "ABCD-EFGH-2345" {
+				if e != nil || u.Host != "z.aibj.me" || u.Scheme != "https" || u.Path != "/codex/connect" || u.Query().Get("intent") != expectedIntent || u.Query().Get("local") != "1" || u.Query().Get("group") != "11" || u.Query().Get("groups") != "1" || u.Fragment != "ABCD-EFGH-2345" {
 					t.Fatal("incorrect browser link")
 				}
 				cb, _ := url.Parse(redirect)
