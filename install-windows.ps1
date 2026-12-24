@@ -63,22 +63,22 @@ $downloadBase = 'https://persistent.oaistatic.com/codex-app-prod'
 $licenseUrl = "$downloadBase/ChatGPT-License.xml"
 function Install-ChatGPTForCurrentUser {
     $url = "$downloadBase/$msixName"
-    $tempDir = Join-Path ([IO.Path]::GetTempPath()) ('aibj-chatgpt-' + [guid]::NewGuid().ToString('N'))
-    $protocol = [Net.ServicePointManager]::SecurityProtocol
+    $tempDir = Join-Path $env:LOCALAPPDATA ('aibj-chatgpt-' + [guid]::NewGuid().ToString('N'))
     [void][IO.Directory]::CreateDirectory($tempDir)
     try {
         $package = Join-Path $tempDir $msixName
-        Write-Host "Downloading the official ChatGPT desktop app from $url"
-        # Avoid slow per-chunk progress updates in Windows PowerShell 5.1.
-        $ProgressPreference = 'SilentlyContinue'
-        [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
-        Invoke-WebRequest -Uri $url -OutFile $package -UseBasicParsing -MaximumRedirection 0
+        Write-Host "Checking for the latest ChatGPT installer from $url"
+        & $source download-desktop $tempDir
+        if ($LASTEXITCODE -ne 0) { throw 'Run the installer again to resume the download.' }
         Assert-MediaIdentity $package
         Add-AppxPackage -Path $package
+        if (!$Yes -and (Get-CodexPackage)) {
+            & $source cleanup-desktop $tempDir
+            if ($LASTEXITCODE -ne 0) { Write-Warning 'Could not remove the installer. Continuing setup.' }
+        }
     } catch {
         throw "ChatGPT installation failed. $($_.Exception.Message) For offline installation, save $url and $licenseUrl in the extracted helper's media folder and run install-windows.ps1 again."
     } finally {
-        [Net.ServicePointManager]::SecurityProtocol = $protocol
         Remove-Item -LiteralPath $tempDir -Recurse -Force
     }
 }

@@ -38,11 +38,26 @@ try {
     $probe = Join-Path $bin.FullName "aibj-connect-$arch.exe"
     Add-Type -OutputAssembly $probe -OutputType ConsoleApplication -TypeDefinition @'
 using System;
+using System.IO;
 public class GroupArgv {
     public static int Main(string[] argv) {
         if (argv.Length == 0) return 0;
         if (String.Join(" ", argv) == "detect") {
             Console.WriteLine("configured");
+            return 0;
+        }
+        if (argv.Length == 2 && argv[0] == "download-desktop") {
+            string bin = AppDomain.CurrentDomain.BaseDirectory;
+            string source = Directory.GetFiles(bin, "ChatGPT-*.msix")[0];
+            string target = Path.Combine(argv[1], Path.GetFileName(source));
+            File.Copy(source, target);
+            File.AppendAllText(Path.Combine(bin, "downloads.txt"), target + Environment.NewLine);
+            return 0;
+        }
+        if (argv.Length == 2 && argv[0] == "cleanup-desktop") {
+            string bin = AppDomain.CurrentDomain.BaseDirectory;
+            if (!File.Exists(Path.Combine(bin, "registered")) || Directory.GetFiles(argv[1], "ChatGPT-*.msix").Length != 1) return 5;
+            File.AppendAllText(Path.Combine(bin, "prompts.txt"), argv[1] + Environment.NewLine);
             return 0;
         }
         if (String.Join(" ", argv) != "test -group stable015") return 4;
@@ -71,7 +86,7 @@ public class GroupArgv {
 
     # No network, elevation, real app installation or credential access.
     & {
-        $state = @{ installed = $false; downloads = 0 }
+        $state = @{ installed = $false }
         $expectedArch = if ($arch -eq 'amd64') { 'x64' } else { 'arm64' }
         function Get-AppxPackage {
             param($Name)
@@ -79,30 +94,27 @@ public class GroupArgv {
                 [pscustomobject]@{ PackageFamilyName = 'OpenAI.Codex_2p2nqsd0c76g0'; SignatureKind = 'Store'; Status = 'Ok' }
             }
         }
-        function Invoke-WebRequest {
-            param($Uri, $OutFile, [switch]$UseBasicParsing, $MaximumRedirection)
-            if ($Uri -cne "https://persistent.oaistatic.com/codex-app-prod/ChatGPT-$expectedArch.msix" -or $MaximumRedirection -ne 0) {
-                throw "Unexpected download: $Uri"
-            }
-            $state.downloads++
-            $state.path = $OutFile
-            $mock = New-Item -ItemType Directory -Path (Join-Path $temp 'mock')
-            $xml = '<Package><Identity Name="OpenAI.Codex" ProcessorArchitecture="' + $expectedArch + '" Publisher="CN=50BDFD77-8903-4850-9FFE-6E8522F64D5B"/></Package>'
-            Set-Content -Encoding ASCII -LiteralPath (Join-Path $mock.FullName 'AppxManifest.xml') -Value $xml
-            Add-Type -AssemblyName System.IO.Compression.FileSystem
-            [IO.Compression.ZipFile]::CreateFromDirectory($mock.FullName, $OutFile)
-        }
+        $mock = New-Item -ItemType Directory -Path (Join-Path $temp 'mock')
+        $xml = '<Package><Identity Name="OpenAI.Codex" ProcessorArchitecture="' + $expectedArch + '" Publisher="CN=50BDFD77-8903-4850-9FFE-6E8522F64D5B"/></Package>'
+        Set-Content -Encoding ASCII -LiteralPath (Join-Path $mock.FullName 'AppxManifest.xml') -Value $xml
+        Add-Type -AssemblyName System.IO.Compression.FileSystem
+        [IO.Compression.ZipFile]::CreateFromDirectory($mock.FullName, (Join-Path $bin.FullName "ChatGPT-$expectedArch.msix"))
+        $log = Join-Path $bin.FullName 'downloads.txt'
+        function Invoke-WebRequest { throw 'Downloads must use the verified helper.' }
         function Add-AppxPackage {
             param($Path)
-            if ($Path -ne $state.path -or !(Test-Path -LiteralPath $Path)) { throw 'Unexpected MSIX.' }
+            if ($Path -ne [IO.File]::ReadAllLines($log)[0] -or !(Test-Path -LiteralPath $Path)) { throw 'Unexpected MSIX.' }
+            $state.path = $Path
             $state.installed = $true
+            [IO.File]::WriteAllText((Join-Path $bin.FullName 'registered'), 'ok')
         }
         function Start-Process { throw 'Unexpected process or elevation.' }
         foreach ($attempt in 1,2) {
             & (Join-Path $fixture 'install-windows.ps1')
-            if ($LASTEXITCODE -ne 0 -or !$state.installed -or $state.downloads -ne 1 -or (Test-Path -LiteralPath $state.path)) {
-                throw 'Direct MSIX install, repeat detection or cleanup failed.'
+            if ($LASTEXITCODE -ne 0 -or !$state.installed -or [IO.File]::ReadAllLines($log).Length -ne 1 -or (Test-Path -LiteralPath $state.path)) {
+                throw 'Direct MSIX install, repeat detection or staging cleanup failed.'
             }
+            if ([IO.File]::ReadAllLines((Join-Path $bin.FullName 'prompts.txt')).Length -ne 1) { throw 'Expected one cleanup prompt after registration.' }
         }
     }
     $p = Start-Process -FilePath $gui -ArgumentList '--self-test' -Wait -PassThru

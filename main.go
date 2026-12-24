@@ -206,6 +206,21 @@ func run() error {
 		return errors.New("使用发布包内的安装脚本，或执行 connect / test / undo")
 	}
 	action := os.Args[1]
+	if action == "download-desktop" || action == "cleanup-desktop" {
+		if len(os.Args) != 3 || !filepath.IsAbs(os.Args[2]) {
+			return errors.New("请通过安装脚本下载 ChatGPT")
+		}
+		if action == "cleanup-desktop" {
+			if !term.IsTerminal(int(os.Stdin.Fd())) {
+				return nil
+			}
+			return offerInstallerCleanup(context.Background(), os.Args[2])
+		}
+		_, err := stageDesktopInstaller(context.Background(), os.Args[2], func(_ int, message string) {
+			fmt.Fprintln(os.Stderr, message)
+		})
+		return err
+	}
 	if isGUIAction(action) || action == "prepare-desktop" {
 		if len(os.Args) != 2 {
 			return errors.New("图形助手操作不接受额外参数")

@@ -27,15 +27,19 @@ func prepareDesktop() error {
 		cancel()
 	}()
 	report := func(percent int, text string) { fmt.Fprintf(os.Stdout, "%d\t%s\n", percent, text) }
-	report(0, "正在连接 OpenAI，准备下载 ChatGPT…")
-	dir, err := os.MkdirTemp("", "aibj-chatgpt-")
+	report(0, "正在检查 ChatGPT 安装包…")
+	cache, err := os.UserCacheDir()
+	if err != nil {
+		return err
+	}
+	dir, err := os.MkdirTemp(cache, "aibj-chatgpt-")
 	if err != nil {
 		return err
 	}
 	defer os.RemoveAll(dir)
-	path, err := downloadDesktopMSIX(ctx, nil, runtime.GOARCH, dir, report)
+	path, err := stageDesktopInstaller(ctx, dir, report)
 	if err != nil {
-		return fmt.Errorf("未能下载官方 ChatGPT 安装包：%w\n也可以手动下载，装好后再试。\n%s", err, desktopDownload)
+		return fmt.Errorf("未能下载官方 ChatGPT 安装包：%w\n请再点「安装并配置」，助手会尝试续传。也可以手动下载安装。\n%s", err, desktopDownload)
 	}
 	if err := ctx.Err(); err != nil {
 		return err
@@ -63,6 +67,12 @@ func prepareDesktop() error {
 			return errors.New("尚未检测到已安装的 ChatGPT。请完成安装后再点「安装并配置」。")
 		case <-ticker.C:
 			if err := requireOfficialDesktop(); !errors.Is(err, errDesktopMissing) {
+				if err == nil {
+					report(100, "ChatGPT 已安装。请确认是否清理安装包，20 秒后默认保留。")
+					if cleanupErr := offerInstallerCleanup(ctx, dir); cleanupErr != nil {
+						report(100, "未能清理安装包，将继续配置。")
+					}
+				}
 				return err
 			}
 		}
