@@ -145,20 +145,6 @@ if ($Action -eq 'connect') {
     }
     else { [IO.File]::Move($stage, $helper) }
 }
-$helperAction = $Action
-if ($Action -eq 'connect') { $helperAction = 'connect-wrapper' }
-& $helper $helperAction @helperOptions
-if ($Action -eq 'connect' -and $LASTEXITCODE -eq 10) { exit 0 }
-if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-if ($Action -eq 'connect') {
-    $manifest = Get-AppxPackageManifest -Package $pkg
-    $app = $manifest.Package.Applications.Application | Select-Object -First 1
-    $exe = Join-Path $pkg.InstallLocation $app.Executable
-    $running = @(Get-Process | Where-Object { $_.Path -ieq $exe -and $_.MainWindowHandle -ne 0 })
-    foreach ($p in $running) {
-        if (!$p.CloseMainWindow() -or !$p.WaitForExit(20000)) { throw 'App is still busy. Quit normally and reopen when ready.' }
-    }
-    $background = @(Get-Process | Where-Object { $_.Path -ieq $exe })
-    if ($background.Count) { throw 'App still has a background process. Quit from its tray and reopen when ready.' }
-    Start-Process explorer.exe -ArgumentList ('shell:AppsFolder\' + $family + '!' + $app.Id)
-}
+& $helper connect-wrapper @helperOptions
+if ($LASTEXITCODE -eq 10) { exit 0 }
+exit $LASTEXITCODE

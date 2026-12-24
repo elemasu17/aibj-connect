@@ -15,7 +15,8 @@
 1. **下载并打开助手。** 在[助手下载页](https://aibj.me/codex#download)选择自己的系统。Mac 解压后打开 `AIBJ Codex Connect.app`。Windows 先解压整个文件夹，再打开 `AIBJ Codex Connect.exe`。
 2. **点「安装并配置」。** 先保存正在进行的 Codex 工作。如果电脑上还没有官方桌面版，按提示安装。助手会先备份你原来的 Codex 设置。
 3. **用 AI比价账号接入。** 在浏览器里登录或注册，确认授权后回到助手。已经有 AI比价 API 密钥的用户，也可以在助手里选择用密钥接入。
-4. **开始第一段对话。** 配置完成后，重新打开桌面版，在 Codex 里选一个文件夹，新建对话，告诉它你想做什么。
+4. **重启 ChatGPT 使配置生效。** 配置完成后，助手会询问是否现在重启。请先保存工作，确认后助手会关闭并重新打开 ChatGPT，必要时会强制退出。若选择稍后重启，请自行完全退出 ChatGPT 再打开。
+5. **开始第一段对话。** 重启后，在 Codex 里选一个文件夹，新建对话，告诉它你想做什么。
 
 **Windows 版 ChatGPT 可以直接从 OpenAI 下载，无需打开 Microsoft Store。** 如果还没安装，点「安装并配置」，助手会自动选择安装包并显示下载进度。校验通过后，在 Windows 弹出的窗口点「安装」。助手检测到安装完成后会自动继续配置。
 
@@ -28,6 +29,8 @@
 ## 改用命令安装
 
 先保存正在进行的 Codex 工作，然后在[助手下载页](https://aibj.me/codex#download)选择系统，打开命令安装选项。命令会下载并校验助手压缩包。每个版本的文件校验值见 [GitHub 发布记录](https://github.com/elemasu17/aibj-connect/releases)中的 `SHA256SUMS`。
+
+使用 `--yes`（Windows 为 `-Yes`）或非交互式运行时，助手不会自动重启 ChatGPT。配置完成后，请手动完全退出并重新打开客户端。
 
 如果 Windows 提示「禁止运行脚本」，请保留当前设置，解压完整的助手 ZIP 后双击 `AIBJ Codex Connect.exe`，这个入口无需运行 PowerShell 脚本。[Windows 安装帮助](https://aibj.me/codex#windows-help)
 

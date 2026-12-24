@@ -15,7 +15,8 @@ Once connected, open Codex, choose a folder and ask it to turn your notes into a
 1. **Download and open the helper.** Select your system on the [download page](https://aibj.me/codex#download). On Mac, extract the ZIP and open `AIBJ Codex Connect.app`. On Windows, extract the entire archive and open `AIBJ Codex Connect.exe`.
 2. **Start setup.** Save any work you have open in Codex, then select “安装并配置” (Install and configure). Follow the prompts to install the official desktop app if needed. The helper backs up your existing Codex settings before changing them.
 3. **Connect your AIBJ account.** Sign in or register in your browser, approve the connection and return to the helper. You can also choose to use an existing AIBJ API key.
-4. **Start a conversation.** Reopen the desktop app, choose a folder in Codex and start a new chat. Tell Codex what you’d like it to do with your files.
+4. **Restart ChatGPT to apply the settings.** The helper asks whether to restart now. Save your work first. If you confirm, the helper closes ChatGPT, force-quitting it if necessary, and reopens it. If you choose to restart later, quit ChatGPT completely and reopen it yourself.
+5. **Start a conversation.** After the restart, choose a folder in Codex and start a new chat. Tell Codex what you’d like it to do with your files.
 
 **Download ChatGPT for Windows directly from OpenAI without opening Microsoft Store.** If the app is missing, select “安装并配置”. The helper downloads the matching package, shows progress and checks the download. Select Install in the Windows prompt. Setup resumes when Windows registers the app.
 
@@ -28,6 +29,8 @@ To check whether Codex can reply, select “测试连接” (Test connection). O
 ## Install from the command line
 
 Save your open Codex work, then select your system on the [download page](https://aibj.me/codex#download) and expand the command-line option. The command downloads and verifies the helper ZIP. See `SHA256SUMS` in the [GitHub releases](https://github.com/elemasu17/aibj-connect/releases) for the hashes of each release's files.
+
+When you use `--yes` (`-Yes` on Windows) or run setup noninteractively, the helper skips the automatic restart. Quit ChatGPT completely and reopen it to apply the settings.
 
 If Windows says script execution is disabled, keep the current setting, extract the entire ZIP and double-click `AIBJ Codex Connect.exe`. This entry works without running a PowerShell script. [Windows setup help](https://aibj.me/codex#windows-help)
 

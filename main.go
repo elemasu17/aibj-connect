@@ -243,7 +243,7 @@ func run() error {
 	model := fs.String("model", "", "当前密钥可使用的模型")
 	auth := fs.String("auth", "", "接入方式 key 或 device")
 	group := fs.String("group", "", "设备密钥分组 stable020、stable015 或 discount010")
-	yes := fs.Bool("yes", false, "已同意应用模型和网关配置，并在安装入口打开或重启桌面端")
+	yes := fs.Bool("yes", false, "自动应用模型和网关配置，完成后需手动重启 ChatGPT 客户端")
 	probe := fs.Bool("probe", false, "单独同意发送一次可能计费的模型测试")
 	deviceCode := fs.Bool("device-code", false, "使用传统设备码授权")
 	reconfigure := fs.Bool("reconfigure", false, "显式重新配置当前设备")
@@ -328,15 +328,9 @@ func run() error {
 	}
 	r := relay{relayOrigin, &http.Client{Timeout: 45 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}}
 	options := setupOptions{model: *model, auth: *auth, group: requestedGroup, yes: *yes, probe: *probe, deviceCode: *deviceCode,
-		interactive: term.IsTerminal(int(os.Stdin.Fd())) && term.IsTerminal(int(os.Stderr.Fd())), openBrowser: openBrowser}
-	if err := setupGateway(context.Background(), action, config, state, options, in, r, v); err != nil {
-		return err
-	}
-	if wrapperConnect && !*yes && !confirm(in, "请先保存正在进行的 Codex 任务。现在打开或正常重启桌面端？") {
-		fmt.Fprintln(os.Stderr, "下次打开桌面端时，请新建 Codex 对话。")
-		return errSkipDesktop
-	}
-	return nil
+		interactive: term.IsTerminal(int(os.Stdin.Fd())) && term.IsTerminal(int(os.Stderr.Fd())), openBrowser: openBrowser,
+		askRestart: askDesktopRestart, restart: restartDesktop}
+	return setupGateway(context.Background(), action, config, state, options, in, r, v)
 }
 
 type setupOptions struct {
@@ -344,6 +338,32 @@ type setupOptions struct {
 	group                               int
 	yes, probe, interactive, deviceCode bool
 	openBrowser                         func(string) error
+	askRestart                          func(string) (bool, error)
+	restart                             func() error
+}
+
+const restartQuestion = "需要重启 ChatGPT 客户端，配置才能生效。是否现在重启？\n\n重启会强制退出 ChatGPT，未保存的内容可能会丢失。请先保存正在进行的任务。"
+
+func offerDesktopRestart(options setupOptions, in *bufio.Reader) {
+	// A previous setup confirmation never authorizes force-quitting a running app.
+	now := false
+	if options.interactive && !options.yes {
+		var err error
+		now, err = options.askRestart(restartQuestion)
+		if err != nil {
+			now = confirm(in, restartQuestion)
+		}
+	}
+	if now {
+		fmt.Fprintln(os.Stderr, "正在重启 ChatGPT 客户端…")
+		err := options.restart()
+		if err == nil {
+			fmt.Fprintln(os.Stderr, "ChatGPT 客户端已启动，请新建 Codex 对话。")
+			return
+		}
+		fmt.Fprintln(os.Stderr, "未能自动重启 ChatGPT 客户端：", err)
+	}
+	fmt.Fprintln(os.Stderr, "配置已保存。请完全退出并重新打开 ChatGPT 客户端，配置才能生效。")
 }
 
 func setupGateway(ctx context.Context, action, config, state string, options setupOptions, in *bufio.Reader, relay relay, v vault) error {
@@ -469,6 +489,7 @@ func setupGateway(ctx context.Context, action, config, state string, options set
 				fmt.Fprintln(os.Stderr, "浏览器未能自动打开，请手动打开上方接入完成页。")
 			}
 		}
+		offerDesktopRestart(options, in)
 	}
 	if !options.probe && (options.yes || !confirm(in, "发送一次极短的流式请求检测模型连接？可能产生少量费用。")) {
 		fmt.Fprintln(os.Stderr, "已跳过可能计费的模型测试。")

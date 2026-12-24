@@ -34,31 +34,36 @@ var (
 
 // OpenAI's direct MSIX is also Store-signed. Keep checking the package and user registration.
 func officialDesktopInstalled() (bool, error) {
+	name, err := officialDesktopPackage()
+	return name != "", err
+}
+
+func officialDesktopPackage() (string, error) {
 	for _, api := range []*windows.LazyProc{listPackages, openPackageInfo, closePackageInfo, getAppIDs, getOrigin} {
 		if err := api.Find(); err != nil {
-			return false, err
+			return "", err
 		}
 	}
 	family, _ := windows.UTF16PtrFromString(storeFamily)
 	var count, length uint32
 	status, _, _ := listPackages.Call(uintptr(unsafe.Pointer(family)), uintptr(unsafe.Pointer(&count)), 0, uintptr(unsafe.Pointer(&length)), 0)
 	if packageUnavailable(status) || (status == 0 && count == 0) {
-		return false, nil
+		return "", nil
 	}
 	if syscall.Errno(status) != windows.ERROR_INSUFFICIENT_BUFFER {
-		return false, fmt.Errorf("读取 Windows 应用注册失败：%d", status)
+		return "", fmt.Errorf("读取 Windows 应用注册失败：%d", status)
 	}
 	if count == 0 || length == 0 || count > 4096 || length > 1<<20 {
-		return false, errors.New("Windows 返回的应用注册信息大小异常")
+		return "", errors.New("Windows 返回的应用注册信息大小异常")
 	}
 	names, buf := make([]*uint16, count), make([]uint16, length)
 	status, _, _ = listPackages.Call(uintptr(unsafe.Pointer(family)), uintptr(unsafe.Pointer(&count)),
 		uintptr(unsafe.Pointer(&names[0])), uintptr(unsafe.Pointer(&length)), uintptr(unsafe.Pointer(&buf[0])))
 	if packageUnavailable(status) {
-		return false, nil
+		return "", nil
 	}
 	if status != 0 {
-		return false, fmt.Errorf("读取 Windows 应用注册失败：%d", status)
+		return "", fmt.Errorf("读取 Windows 应用注册失败：%d", status)
 	}
 	defer runtime.KeepAlive(buf)
 	for _, name := range names[:count] {
@@ -69,7 +74,7 @@ func officialDesktopInstalled() (bool, error) {
 		}
 		registered, err := packageHasApp(name)
 		if err != nil {
-			return false, err
+			return "", err
 		}
 		if !registered {
 			continue
@@ -80,14 +85,14 @@ func officialDesktopInstalled() (bool, error) {
 			continue
 		}
 		if status != 0 {
-			return false, fmt.Errorf("核对官方桌面版的安装包来源失败：%d", status)
+			return "", fmt.Errorf("核对官方桌面版的安装包来源失败：%d", status)
 		}
 		const packageOriginStore = 3
 		if origin == packageOriginStore {
-			return true, nil
+			return windows.UTF16PtrToString(name), nil
 		}
 	}
-	return false, nil
+	return "", nil
 }
 
 func packageUnavailable(status uintptr) bool {
@@ -259,9 +264,5 @@ func runDesktopAction(action string) error {
 	if err := installWindowsHelper(source, dest); err != nil {
 		return fmt.Errorf("安装当前用户的凭据助手失败：%w", err)
 	}
-	if err := consoleCommand(dest, "connect").Run(); err != nil {
-		return err
-	}
-	fmt.Fprintln(os.Stderr, "请打开官方 ChatGPT 桌面版并新建 Codex 对话。如果桌面版已在运行，请先保存任务，退出后重新打开。")
-	return nil
+	return consoleCommand(dest, "connect").Run()
 }

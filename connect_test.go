@@ -106,11 +106,18 @@ func TestCompletionAfterConfigReadback(t *testing.T) {
 		name, action string
 		options      setupOptions
 		browserFails bool
+		dialogFails  bool
+		restartNow   bool
+		restartFails bool
 		wantOpen     bool
 		wantLinks    bool
 		wantErr      bool
 	}{
-		{name: "interactive", action: "connect", options: setupOptions{interactive: true}, wantOpen: true, wantLinks: true},
+		{name: "restart now", action: "connect", options: setupOptions{interactive: true}, restartNow: true, wantOpen: true, wantLinks: true},
+		{name: "restart later", action: "connect", options: setupOptions{interactive: true}, wantOpen: true, wantLinks: true},
+		{name: "restart failed", action: "connect", options: setupOptions{interactive: true}, restartNow: true, restartFails: true, wantOpen: true, wantLinks: true},
+		{name: "terminal confirmation", action: "connect", options: setupOptions{interactive: true}, dialogFails: true, restartNow: true, wantOpen: true, wantLinks: true},
+		{name: "terminal default", action: "connect", options: setupOptions{interactive: true}, dialogFails: true, wantOpen: true, wantLinks: true},
 		{name: "browser unavailable", action: "connect", options: setupOptions{interactive: true}, browserFails: true, wantOpen: true, wantLinks: true},
 		{name: "automatic", action: "connect", options: setupOptions{interactive: true, yes: true}, wantLinks: true},
 		{name: "redirected", action: "connect", wantLinks: true},
@@ -145,6 +152,30 @@ func TestCompletionAfterConfigReadback(t *testing.T) {
 				}
 				return nil
 			}
+			questions, restarts := 0, 0
+			tc.options.askRestart = func(question string) (bool, error) {
+				questions++
+				if err := verifyAppliedConfig(config, state, "available", exe); err != nil {
+					t.Fatalf("restart offered before successful configuration: %v", err)
+				}
+				if !strings.Contains(question, "需要重启 ChatGPT 客户端，配置才能生效。是否现在重启？") || !strings.Contains(question, "强制退出") {
+					t.Fatalf("unexpected restart prompt: %q", question)
+				}
+				if tc.dialogFails {
+					return false, errors.New("dialog unavailable")
+				}
+				return tc.restartNow, nil
+			}
+			tc.options.restart = func() error {
+				restarts++
+				if questions != 1 || !tc.restartNow {
+					t.Fatal("restart without confirmation")
+				}
+				if tc.restartFails {
+					return errors.New("synthetic restart failure")
+				}
+				return nil
+			}
 			v := &memoryVault{p: pairing{Key: "synthetic-test-key", Source: "key"}}
 			r := mockRelay(t, func(w http.ResponseWriter, q *http.Request) {
 				if q.URL.Path != "/v1/models" {
@@ -155,10 +186,18 @@ func TestCompletionAfterConfigReadback(t *testing.T) {
 			input := "n\n"
 			if tc.action == "connect" {
 				input = "y\nn\n"
+				if tc.dialogFails && tc.restartNow {
+					input = "y\ny\nn\n"
+				} else if tc.dialogFails {
+					input = "y\n\nn\n"
+				}
 			}
 			err = setupGateway(context.Background(), tc.action, config, state, tc.options, bufio.NewReader(strings.NewReader(input)), r, v)
 			if (err != nil) != tc.wantErr || (opens == 1) != tc.wantOpen || opens > 1 {
 				t.Fatalf("setup err=%v browser opens=%d", err, opens)
+			}
+			if (questions == 1) != tc.wantOpen || questions > 1 || (restarts == 1) != tc.restartNow || restarts > 1 {
+				t.Fatalf("restart questions=%d attempts=%d", questions, restarts)
 			}
 			if _, err := capture.Seek(0, io.SeekStart); err != nil {
 				t.Fatal(err)
@@ -168,12 +207,21 @@ func TestCompletionAfterConfigReadback(t *testing.T) {
 				t.Fatal(err)
 			}
 			out := string(log)
+			started := tc.restartNow && !tc.restartFails
+			if strings.Contains(out, "ChatGPT 客户端已启动") != started ||
+				strings.Contains(out, "未能自动重启") != tc.restartFails ||
+				strings.Contains(out, "完全退出并重新打开 ChatGPT") != (tc.wantLinks && !started) {
+				t.Fatalf("unexpected restart result %q", out)
+			}
 			if strings.Contains(out, completionURL) != tc.wantLinks || strings.Contains(out, accountURL) != tc.wantLinks ||
 				strings.Contains(out, "请手动打开上方接入完成页") != tc.browserFails {
 				t.Fatalf("unexpected messages %q", out)
 			}
 			if tc.wantLinks && !tc.options.yes && strings.Index(out, completionURL) > strings.Index(out, "发送一次极短") {
 				t.Fatal("completion should precede the optional probe")
+			}
+			if tc.wantOpen && strings.LastIndex(out, "ChatGPT 客户端") > strings.Index(out, "发送一次极短") {
+				t.Fatal("restart should precede the optional probe")
 			}
 		})
 	}

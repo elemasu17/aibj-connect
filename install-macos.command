@@ -70,16 +70,7 @@ mkdir -p "$(dirname "$helper")"
 stage="$(mktemp "$(dirname "$helper")/.helper.XXXXXX")"
 /usr/bin/install -m 700 "$source_helper" "$stage"
 mv -f "$stage" "$helper"
-if "$helper" connect-wrapper "$@"; then :; else
+AIBJ_CHATGPT_APP="$app" "$helper" connect-wrapper "$@" || {
   rc=$?
-  [[ "$rc" != 10 ]] || exit 0
-  exit "$rc"
-fi
-/usr/bin/osascript -e 'if application id "com.openai.codex" is running then tell application id "com.openai.codex" to quit'
-for ((i=0;i<20;i++)); do
-  [[ "$(/usr/bin/osascript -e 'application id "com.openai.codex" is running')" == false ]] && break
-  sleep 1
-done
-[[ "$(/usr/bin/osascript -e 'application id "com.openai.codex" is running')" == false ]] ||
-  { echo 'App is still busy. Quit normally and reopen when ready.' >&2; exit 1; }
-/usr/bin/open -a "$app"
+  [[ "$rc" == 10 ]] || exit "$rc"
+}

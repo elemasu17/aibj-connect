@@ -4,10 +4,12 @@ import (
 	"context"
 	"errors"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"runtime"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestWindowsRejectUnsignedMSIX(t *testing.T) {
@@ -101,5 +103,69 @@ func TestWindowsDesktopHelperInstall(t *testing.T) {
 	}
 	if err := installWindowsHelper(filepath.Join(dir, "wrong.exe"), dest); err == nil {
 		t.Fatal("helper outside its archive layout accepted")
+	}
+}
+
+// Use two copies of this test binary so the restart also encounters a running
+// executable with the same name outside the package. Never open a real client.
+func TestWindowsDesktopRestart(t *testing.T) {
+	if os.Getenv("AIBJ_RESTART_FIXTURE") == "1" {
+		time.Sleep(30 * time.Second)
+		return
+	}
+	dir := t.TempDir()
+	const name = "aibj-restart-fixture.exe"
+	manifest := `<Package><Applications><Application Id="Desktop" Executable="app\` + name + `"/></Applications></Package>`
+	if err := os.WriteFile(filepath.Join(dir, "AppxManifest.xml"), []byte(manifest), 0600); err != nil {
+		t.Fatal(err)
+	}
+	app, err := desktopFromManifest(dir)
+	if err != nil || app.exe != filepath.Join(dir, "app", name) || app.appID != storeFamily+"!Desktop" {
+		t.Fatalf("manifest: %+v %v", app, err)
+	}
+	exe, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	data, err := os.ReadFile(exe)
+	if err != nil {
+		t.Fatal(err)
+	}
+	other := filepath.Join(dir, "cli", name)
+	for _, path := range []string{app.exe, other} {
+		if err := os.Mkdir(filepath.Dir(path), 0700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, data, 0700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	start := func(path string) {
+		t.Helper()
+		cmd := exec.Command(path, "-test.run=^TestWindowsDesktopRestart$")
+		cmd.Env = append(os.Environ(), "AIBJ_RESTART_FIXTURE=1")
+		if err := cmd.Start(); err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = cmd.Process.Kill(); _ = cmd.Wait() })
+	}
+	start(other)
+	for _, running := range []bool{false, true} {
+		if found, err := app.processes(false); err != nil || found != running {
+			t.Fatalf("before restart: running=%t err=%v", found, err)
+		}
+		if err := app.restart(func() error {
+			if found, err := app.processes(false); err != nil || found {
+				t.Fatalf("old client still running: %t err=%v", found, err)
+			}
+			start(app.exe)
+			return nil
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	app.exe = other
+	if found, err := app.processes(false); err != nil || !found {
+		t.Fatalf("unrelated process did not survive restart: %t err=%v", found, err)
 	}
 }
