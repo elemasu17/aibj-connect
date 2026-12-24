@@ -10,21 +10,21 @@ import (
 )
 
 func TestSelectedRelay(t *testing.T) {
-	const custom = "[model_providers.external]\nbase_url='https://z.aibj.cc/v1/'\n"
+	const custom = "[model_providers.external]\nbase_url='https://z.aibj.me/v1/'\n"
 	for _, tc := range []struct{ name, config, message string }{
 		{"existing custom", "model_provider='external'\n" + custom, "已经接入"},
-		{"built-in", "openai_base_url='https://Z.AIBJ.CC:443/v1'\n", "已经接入"},
+		{"built-in", "openai_base_url='https://Z.AIBJ.ME:443/v1'\n", "已经接入 AIBJ（https://z.aibj.me/v1）"},
 		{"inactive", custom, ""},
-		{"another provider", "model_provider='other'\nopenai_base_url='https://z.aibj.cc/v1'\n" + custom, ""},
+		{"another provider", "model_provider='other'\nopenai_base_url='https://z.aibj.me/v1'\n" + custom, ""},
 		{"unselected profile", custom + "[profiles.dev]\nmodel_provider='external'\n", ""},
 		{"legacy selected", "profile='dev'\n" + custom + "[profiles.dev]\nmodel_provider='external'\n", "旧版默认 profile"},
 		{"legacy overrides root", "profile='dev'\nmodel_provider='external'\n" + custom + "[profiles.dev]\nmodel_provider='openai'\n", "旧版默认 profile"},
 		{"legacy inherited", "profile='dev'\nmodel_provider='external'\n" + custom + "[profiles.dev]\nmodel='changed'\n", "已经接入"},
-		{"unrelated path", "openai_base_url='https://z.aibj.cc/v2'", ""},
-		{"different host", "openai_base_url='https://z.aibj.cc.example.org/v1'", ""},
-		{"userinfo", "openai_base_url='https://me@z.aibj.cc/v1'", ""},
-		{"wrong port", "openai_base_url='https://z.aibj.cc:9443/v1'", ""},
-		{"query string", "openai_base_url='https://z.aibj.cc/v1?route=other'", ""},
+		{"unrelated path", "openai_base_url='https://z.aibj.me/v2'", ""},
+		{"different host", "openai_base_url='https://z.aibj.me.example.org/v1'", ""},
+		{"userinfo", "openai_base_url='https://me@z.aibj.me/v1'", ""},
+		{"wrong port", "openai_base_url='https://z.aibj.me:9443/v1'", ""},
+		{"query string", "openai_base_url='https://z.aibj.me/v1?route=other'", ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			msg, e := configuredMessage([]byte(tc.config))
@@ -82,7 +82,7 @@ func TestPreflightBeforeSetup(t *testing.T) {
 		t.Fatal(e)
 	}
 	file := filepath.Join(dir, "config.toml")
-	src := []byte("model_provider='third-party'\n[model_providers.third-party]\nbase_url='https://z.aibj.cc/v1/'\nexperimental_bearer_token='synthetic-sensitive'\n")
+	src := []byte("model_provider='third-party'\n[model_providers.third-party]\nbase_url='https://z.aibj.me/v1/'\nexperimental_bearer_token='synthetic-sensitive'\n")
 	if e := os.WriteFile(file, src, 0600); e != nil {
 		t.Fatal(e)
 	}

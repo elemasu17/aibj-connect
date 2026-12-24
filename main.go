@@ -174,7 +174,7 @@ func openBrowser(u string) error {
 
 const (
 	completionURL = "https://aibj.me/codex/complete"
-	accountOrigin = "https://z.aibj.me"
+	accountOrigin = relayOrigin
 	accountURL    = accountOrigin + "/redeem"
 )
 
@@ -376,7 +376,7 @@ func setupGateway(ctx context.Context, action, config, state string, options set
 		return e
 	}
 	if action == "connect" {
-		fmt.Fprintln(os.Stderr, "新 Codex 对话的模型请求和发送的代码上下文将交给 z.aibj.cc，费用由使用的密钥及其分组决定。")
+		fmt.Fprintln(os.Stderr, "新 Codex 对话的模型请求和发送的代码上下文将交给 "+relayHost+"，费用由使用的密钥及其分组决定。")
 		fmt.Fprintln(os.Stderr, "授权后，助手会免费读取可用模型清单，备份现有配置并自动应用推荐模型及 AIBJ 网关。发送可能计费的连接测试需要另行同意。")
 		if !options.yes && !confirm(in, "同意备份并应用上述配置？") {
 			return errors.New("操作已取消")
@@ -474,7 +474,7 @@ func setupGateway(ctx context.Context, action, config, state string, options set
 		if e = verifyAppliedConfig(config, state, selected, helper); e != nil {
 			return fmt.Errorf("配置回读失败，已保留授权，需检查配置后重试：%w", e)
 		}
-		fmt.Fprintf(os.Stderr, "已写入并回读 Codex 配置：%s\n模型 %s，网关 %s/v1。\n", config, selected, relayOrigin)
+		fmt.Fprintf(os.Stderr, "已写入并回读 Codex 配置：%s\n模型 %s，网关 %s。\n", config, selected, relayBaseURL)
 		if len(key) >= 8 {
 			suffix := key[len(key)-4:]
 			if strings.IndexFunc(suffix, func(r rune) bool { return r < 33 || r > 126 }) < 0 {

@@ -473,7 +473,7 @@ func TestMergeRetryUndo(t *testing.T) {
 	def := c["model_providers"].(map[string]any)[providerID].(map[string]any)
 	auth := def["auth"].(map[string]any)
 	args := auth["args"].([]any)
-	if c["model_provider"] != providerID || c["model"] != "m1" || def["base_url"] != relayOrigin+"/v1" || auth["command"] != helper || args[1] != digest([]byte(d))[:24] {
+	if c["model_provider"] != providerID || c["model"] != "m1" || def["base_url"] != "https://z.aibj.me/v1" || auth["command"] != helper || args[1] != digest([]byte(d))[:24] {
 		t.Fatal("invalid provider configuration")
 	}
 	if e := applyConfig(config, state, "m1", helper); e != nil {

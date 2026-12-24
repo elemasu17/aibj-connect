@@ -60,7 +60,7 @@ func TestBundledEngine(t *testing.T) {
 	if e != nil {
 		t.Fatal(e)
 	}
-	cfg = []byte(strings.Replace(string(cfg), relayOrigin+"/v1", s.URL+"/v1", 1))
+	cfg = []byte(strings.Replace(string(cfg), relayBaseURL, s.URL+"/v1", 1))
 	if e = os.WriteFile(filepath.Join(codexDir, "config.toml"), cfg, 0600); e != nil {
 		t.Fatal(e)
 	}

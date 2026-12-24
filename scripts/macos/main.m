@@ -57,7 +57,7 @@
     title.font = [NSFont boldSystemFontOfSize:23];
     title.frame = NSMakeRect(24, 143, 280, 33);
     [self.window.contentView addSubview:title];
-    NSTextField *endpoint = [NSTextField labelWithString:@"网关   z.aibj.cc"];
+    NSTextField *endpoint = [NSTextField labelWithString:@"网关   z.aibj.me"];
     endpoint.frame = NSMakeRect(24, 115, 280, 23);
     [self.window.contentView addSubview:endpoint];
     NSButton *account = [NSButton buttonWithTitle:@"账户与额度" target:self action:@selector(openAccount:)];
@@ -83,6 +83,7 @@
         self.openBrowser = ^BOOL(NSURL *url) { opened = url; return YES; };
         [account performClick:nil];
         if (![opened.absoluteString isEqualToString:@"https://z.aibj.me/redeem"] ||
+            ![endpoint.stringValue isEqualToString:[@"网关   " stringByAppendingString:opened.host]] ||
             !NSContainsRect(self.window.contentView.bounds, account.frame) ||
             account.fittingSize.width > NSWidth(account.frame)) exit(4);
         for (NSView *sibling in self.window.contentView.subviews) {

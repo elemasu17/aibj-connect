@@ -47,7 +47,7 @@ func (c configRoute) pointsToRelay() bool {
 		endpoint = c.ModelProviders[c.ModelProvider].BaseURL
 	}
 	u, err := url.Parse(endpoint)
-	if err != nil || u.Scheme != "https" || !strings.EqualFold(u.Hostname(), "z.aibj.cc") || u.User != nil ||
+	if err != nil || u.Scheme != "https" || !strings.EqualFold(u.Hostname(), relayHost) || u.User != nil ||
 		(u.Port() != "" && u.Port() != "443") || u.RawQuery != "" || u.ForceQuery || u.Fragment != "" {
 		return false
 	}
@@ -89,7 +89,7 @@ func configuredMessage(src []byte) (string, error) {
 		}
 	}
 	if current {
-		return "Codex 用户配置已经接入 AIBJ（https://z.aibj.cc/v1）。", nil
+		return "Codex 用户配置已经接入 AIBJ（" + relayBaseURL + "）。", nil
 	}
 	return "", nil
 }
@@ -195,7 +195,7 @@ func newConfig(src []byte, model, helper, account string) ([]byte, error) {
 		return nil, e
 	}
 	definition := map[string]any{"model_providers": map[string]any{providerID: map[string]any{
-		"name": "AIBJ", "base_url": relayOrigin + "/v1", "wire_api": "responses",
+		"name": "AIBJ", "base_url": relayBaseURL, "wire_api": "responses",
 		"auth": map[string]any{"command": helper, "args": []string{"credential", account}, "timeout_ms": 30000, "refresh_interval_ms": 0},
 	}}}
 	// An implicit model_providers parent may already be explicit in the user's file.
@@ -265,7 +265,7 @@ func verifyAppliedConfig(config, state, model, helper string) error {
 	}
 	provider := got.Providers[providerID]
 	account := digest([]byte(filepath.Dir(config)))[:24]
-	if got.Model != model || got.Provider != providerID || provider.BaseURL != relayOrigin+"/v1" ||
+	if got.Model != model || got.Provider != providerID || provider.BaseURL != relayBaseURL ||
 		provider.WireAPI != "responses" || provider.Auth.Command != helper ||
 		len(provider.Auth.Args) != 2 || provider.Auth.Args[0] != "credential" || provider.Auth.Args[1] != account {
 		return errors.New("磁盘上的模型、网关或凭据助手与预期不一致")
