@@ -18,6 +18,10 @@ Once connected, open Codex, choose a folder and ask it to turn your notes into a
 4. **Restart ChatGPT to apply the settings.** The helper asks whether to restart now. Save your work first. If you confirm, the helper closes ChatGPT, force-quitting it if necessary, and reopens it. If you choose to restart later, quit ChatGPT completely and reopen it yourself.
 5. **Start a conversation.** After the restart, choose a folder in Codex and start a new chat. Tell Codex what you’d like it to do with your files.
 
+**Resume an interrupted download.** On Mac and Windows, the helper caches the unfinished ChatGPT installer and automatically tries to resume up to twice if the connection drops. If the download still fails or you cancel it, select “安装并配置” again or rerun the installation script. The download starts over if the package changes, the cache is cleared or the server cannot resume it.
+
+**Reuse a saved installer.** Before downloading, the helper checks the current version with OpenAI and verifies the cached file. If both checks pass, installation uses the local copy. After installation, the helper deletes the cached installer only if you explicitly confirm. Closing the prompt, waiting 20 seconds, using the automatic confirmation flag or running non-interactively keeps the file. Offline files you place in `media` are left alone.
+
 **Download ChatGPT for Windows directly from OpenAI without opening Microsoft Store.** If the app is missing, select “安装并配置”. The helper downloads the matching package, shows progress and checks the download. Select Install in the Windows prompt. Setup resumes when Windows registers the app.
 
 If the download fails, choose [x64 (Intel or AMD)](https://persistent.oaistatic.com/codex-app-prod/ChatGPT-x64.msix) or [ARM64 (such as Snapdragon)](https://persistent.oaistatic.com/codex-app-prod/ChatGPT-arm64.msix). Double-click the downloaded `.msix` file to install it, then return to the helper and select “安装并配置” again.

@@ -28,18 +28,25 @@ if [[ -z "$app" ]]; then
     [[ "$AIBJ_CODEX_OFFLINE_DMG" == /* && -f "$AIBJ_CODEX_OFFLINE_DMG" && -r "$AIBJ_CODEX_OFFLINE_DMG" ]] ||
       { echo 'AIBJ_CODEX_OFFLINE_DMG must point to a readable DMG using an absolute path.' >&2; exit 2; }
   fi
-  tmp="$(mktemp -d)"
+  downloaded=0
+  image="${AIBJ_CODEX_OFFLINE_DMG:-$bundle/media/Codex.dmg}"
+  if [[ -f "$image" ]]; then
+    tmp="$(mktemp -d)"
+  else
+    mkdir -p "$HOME/Library/Caches"
+    tmp="$(mktemp -d "$HOME/Library/Caches/aibj-chatgpt-XXXXXXXX")"
+  fi
   mounted=0
   cleanup() {
     if [[ "$mounted" = 1 ]]; then /usr/bin/hdiutil detach "$tmp/mount" >/dev/null || return; fi
     rm -rf "$tmp"
   }
   trap cleanup EXIT
-  image="${AIBJ_CODEX_OFFLINE_DMG:-$bundle/media/Codex.dmg}"
   if [[ ! -f "$image" ]]; then
+    downloaded=1
     image="$tmp/Codex.dmg"
-    /usr/bin/curl --proto '=https' --proto-redir '=https' --fail --show-error --location --retry 2 --connect-timeout 15 -o "$image" https://persistent.oaistatic.com/codex-app-prod/Codex.dmg ||
-      { echo 'Place the official Codex.dmg in media/ beside this script, then rerun.' >&2; exit 1; }
+    "$source_helper" download-desktop "$tmp" ||
+      { echo '重新运行助手可尝试续传，也可以把官方 Codex.dmg 放进 media/ 后重试。' >&2; exit 1; }
   fi
   mkdir "$tmp/mount"
   /usr/bin/hdiutil attach -readonly -nobrowse -mountpoint "$tmp/mount" "$image" >/dev/null
@@ -60,6 +67,19 @@ if [[ -z "$app" ]]; then
     fi
   done
   [[ -n "$app" ]] || { echo 'No verified OpenAI Codex desktop app in disk image.' >&2; exit 1; }
+  if /usr/bin/hdiutil detach "$tmp/mount" >/dev/null; then
+    mounted=0
+    if [[ "$downloaded" = 1 ]]; then
+      for arg in "$@"; do
+        case "$arg" in --yes|-yes|--yes=true|-yes=true) downloaded=0;; esac
+      done
+      if [[ "$downloaded" = 1 ]]; then
+        "$source_helper" cleanup-desktop "$tmp" || echo '未能清理安装包，将继续配置。' >&2
+      fi
+    fi
+    cleanup
+    trap - EXIT
+  fi
 fi
 if [[ "$status" == configured ]]; then
   echo 'Codex 桌面端已就绪。请打开应用，在新 Codex 对话中使用已有网关。'

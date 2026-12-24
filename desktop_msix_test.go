@@ -42,6 +42,7 @@ func TestDesktopMSIXDownload(t *testing.T) {
 		t.Run(arch, func(t *testing.T) {
 			pkg := fakeMSIX(t, name, msixPublisher)
 			file := "ChatGPT-" + name + ".msix"
+			isolateInstallerCache(t)
 			dir := t.TempDir()
 			fetch := msixTransport(func(req *http.Request) (*http.Response, error) {
 				if req.URL.String() != "https://persistent.oaistatic.com/codex-app-prod/"+file || req.Method != "GET" {
@@ -86,6 +87,7 @@ func TestDesktopMSIXDownloadStopsBeforeHandoff(t *testing.T) {
 		{"canceled", 200, make([]byte, 300000), 0},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			isolateInstallerCache(t)
 			dir := t.TempDir()
 			ctx, cancel := context.WithCancel(context.Background())
 			defer cancel()
