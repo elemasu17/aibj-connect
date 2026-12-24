@@ -223,7 +223,7 @@ func main() {
 	sendMessage.Call(hwnd, wmSetIcon, iconSmall, smallIcon)
 	sendMessage.Call(hwnd, wmSetIcon, iconBig, largeIcon)
 	control(hwnd, "STATIC", "Codex 桌面接入", 0, 24, 16, 280, 22, 0)
-	control(hwnd, "STATIC", "网关   z.aibj.cc", 0, 24, 45, 280, 22, 0)
+	endpoint := control(hwnd, "STATIC", "网关   z.aibj.me", 0, 24, 45, 280, 22, 0)
 	account := control(hwnd, "BUTTON", "账户与额度", 0x10000, 326, 24, 140, 36, accountButtonID)
 	if account == 0 {
 		os.Exit(1)
@@ -247,7 +247,9 @@ func main() {
 		var opened string
 		openBrowser = func(url string) error { opened = url; return nil }
 		sendMessage.Call(account, 0xf5, 0, 0) // BM_CLICK
-		if opened != "https://z.aibj.me/redeem" {
+		var label [64]uint16
+		sendMessage.Call(endpoint, 0x0d, uintptr(len(label)), uintptr(unsafe.Pointer(&label[0]))) // WM_GETTEXT
+		if opened != "https://z.aibj.me/redeem" || windows.UTF16ToString(label[:]) != "网关   z.aibj.me" {
 			os.Exit(4)
 		}
 		gotSmall, _, _ := sendMessage.Call(hwnd, wmGetIcon, iconSmall, 0)

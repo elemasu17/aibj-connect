@@ -16,7 +16,11 @@ import (
 	"github.com/zalando/go-keyring"
 )
 
-const relayOrigin = "https://z.aibj.cc"
+const (
+	relayHost    = "z.aibj.me"
+	relayOrigin  = "https://" + relayHost
+	relayBaseURL = relayOrigin + "/v1"
+)
 
 var validCode = regexp.MustCompile("^[A-Z2-7]{4}(-[A-Z2-7]{4}){2}$")
 var validModel = regexp.MustCompile("^[A-Za-z0-9][A-Za-z0-9_.:/-]{0,127}$")
