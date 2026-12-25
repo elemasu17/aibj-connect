@@ -28,7 +28,25 @@ If the download fails, choose [x64 (Intel or AMD)](https://persistent.oaistatic.
 
 If your computer shows a warning when you first open the helper, follow the guide for your system. [Mac first-open guide](https://aibj.me/codex#mac-help) · [Windows download and setup help](https://aibj.me/codex#windows-help)
 
-To check whether Codex can reply, select “测试连接” (Test connection). Once you confirm, the helper sends a short message that may use a small amount of credit. To check your balance or redeem a code, select [“账户与额度” (Account and credits)](https://z.aibj.me/redeem).
+To check your balance or redeem a code, select [“账户与额度” (Account and credits)](https://z.aibj.me/redeem).
+
+## Check the connection settings and repair them
+
+In the extracted folder, run `./install-macos.command detect` or `.\install-windows.cmd -Action detect` on Windows. This read-only check inspects local files and the helper’s saved association. It never runs commands from your configuration or sends a model request. If you set `CODEX_HOME`, check that the desktop app uses the same directory.
+
+| Result | Meaning and next step |
+| --- | --- |
+| `ready` | Setup can begin. |
+| `manual` | A built-in or third-party provider points to AIBJ. Exit to keep your existing authentication and manage it yourself. |
+| `configured` | Your user settings select `aibj-connect`. The helper file, command authentication, account arguments and local association passed inspection. Desktop selection and online key validity remain unverified. |
+| `repair` | Check for a missing helper, a different version, incorrect arguments or incomplete authorization. Confirm repair if appropriate. |
+| `conflict` | Follow the message to check the selected profile, a provider name collision, credential store or external edits. Back up and review the files first. Reconfiguration also respects this safeguard. |
+
+**Switch or repair** by choosing “安装并配置” on Windows or Mac. Enter `y` only if you want to switch providers or update the helper. You can also run `.\install-windows.cmd -Reconfigure` or `./install-macos.command -reconfigure` in the extracted folder. Using `-Yes` or `--yes` alone leaves an existing AIBJ route alone. Your original login credentials stay intact. Confirm “恢复配置” to restore your pre-install settings and remove the local helper association. If you edited the file, save those edits separately and review the backup first.
+
+**Check the desktop session.** Save your work, quit ChatGPT completely (check the Windows tray or use ⌘Q on Mac) and reopen it. Enter **Codex**, choose a project folder and start a new chat. Look for the project or working directory. Check the displayed provider (expected AIBJ or `aibj-connect`) and model. Report the provider as unknown if it isn’t visible. Project settings, profiles or launch environment can affect the active route.
+
+**Check usage.** Compare the time and time zone of an existing message with the group, model and request time in the same account’s [usage history](https://z.aibj.me). No extra message is needed. “测试连接” tests the helper’s direct connection to the gateway. Confirming a model request may incur a charge and does not verify the desktop route. Share only versions, detection status, provider category, model, time and a redacted error with support. Omit keys, tokens, full configuration files, paths and chat content.
 
 ## Install from the command line
 

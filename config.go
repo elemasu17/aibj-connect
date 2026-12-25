@@ -6,93 +6,18 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
-	"net/url"
 	"os"
 	"path/filepath"
-	"strings"
 
 	toml "github.com/pelletier/go-toml/v2"
 	"github.com/pelletier/go-toml/v2/unstable"
 )
 
-const providerID = "aibj-connect"
-
-func inspectRoute(path string) (string, error) {
-	// Codex follows symlinks when reading dotfiles. Detection never writes to their targets.
-	resolved, err := filepath.EvalSymlinks(path)
-	if errors.Is(err, os.ErrNotExist) {
-		return "", nil
-	}
-	if err != nil {
-		return "", err
-	}
-	src, _, err := readOptional(resolved)
-	if err != nil {
-		return "", err
-	}
-	return configuredMessage(src)
-}
-
-type configRoute struct {
-	ModelProvider  string `toml:"model_provider"`
-	OpenAIBaseURL  string `toml:"openai_base_url"`
-	ModelProviders map[string]struct {
-		BaseURL string `toml:"base_url"`
-	} `toml:"model_providers"`
-}
-
-func (c configRoute) pointsToRelay() bool {
-	endpoint := c.OpenAIBaseURL
-	if c.ModelProvider != "" && c.ModelProvider != "openai" {
-		endpoint = c.ModelProviders[c.ModelProvider].BaseURL
-	}
-	u, err := url.Parse(endpoint)
-	if err != nil || u.Scheme != "https" || !strings.EqualFold(u.Hostname(), relayHost) || u.User != nil ||
-		(u.Port() != "" && u.Port() != "443") || u.RawQuery != "" || u.ForceQuery || u.Fragment != "" {
-		return false
-	}
-	return strings.TrimSuffix(u.EscapedPath(), "/") == "/v1"
-}
-
-// Only the selected route counts. A configured but inactive provider can belong to an unrelated CLI profile.
-func configuredMessage(src []byte) (string, error) {
-	var base configRoute
-	var legacy struct {
-		Profile  string
-		Profiles map[string]configRoute
-	}
-	if toml.Unmarshal(src, &base) != nil || toml.Unmarshal(src, &legacy) != nil {
-		return "", errors.New("现有 config.toml 无法解析，请检查用户配置")
-	}
-	current := base.pointsToRelay()
-	if selected, ok := legacy.Profiles[legacy.Profile]; legacy.Profile != "" && ok {
-		// Up to Codex 0.133 a named profile can override the base route.
-		if selected.ModelProvider != "" {
-			base.ModelProvider = selected.ModelProvider
-		}
-		if selected.OpenAIBaseURL != "" {
-			base.OpenAIBaseURL = selected.OpenAIBaseURL
-		}
-		if len(selected.ModelProviders) > 0 {
-			if base.ModelProviders == nil {
-				base.ModelProviders = selected.ModelProviders
-			} else {
-				for name, provider := range selected.ModelProviders {
-					if provider.BaseURL != "" {
-						base.ModelProviders[name] = provider
-					}
-				}
-			}
-		}
-		if current != base.pointsToRelay() {
-			return "已在用户配置中找到 AIBJ。基础配置与旧版默认 profile 选择的网关不同，请在 Codex 中确认当前提供方。", nil
-		}
-	}
-	if current {
-		return "Codex 用户配置已经接入 AIBJ（" + relayBaseURL + "）。", nil
-	}
-	return "", nil
-}
+const (
+	providerID            = "aibj-connect"
+	helperTimeoutMS int64 = 30000
+	helperRefreshMS int64 = 0
+)
 
 type journal struct {
 	Before   []byte
@@ -111,6 +36,9 @@ func readOptional(path string) ([]byte, bool, error) {
 	}
 	if e != nil {
 		return nil, false, e
+	}
+	if i.Mode()&os.ModeSymlink != 0 {
+		return nil, false, errors.New("检测到符号链接，已保留原文件。请先核对配置目录和实际文件位置")
 	}
 	if !i.Mode().IsRegular() || i.Size() > 4<<20 {
 		return nil, false, errors.New("配置路径不是常规文件或文件过大")
@@ -151,7 +79,7 @@ func newConfig(src []byte, model, helper, account string) ([]byte, error) {
 	}
 	if providers, ok := existing["model_providers"].(map[string]any); ok {
 		if _, exists := providers[providerID]; exists {
-			return nil, errors.New("此配置已经有同名 provider，请检查或先撤销原关联")
+			return nil, errors.New(duplicateHelp)
 		}
 	}
 	var parser unstable.Parser
@@ -196,7 +124,7 @@ func newConfig(src []byte, model, helper, account string) ([]byte, error) {
 	}
 	definition := map[string]any{"model_providers": map[string]any{providerID: map[string]any{
 		"name": "AIBJ", "base_url": relayBaseURL, "wire_api": "responses",
-		"auth": map[string]any{"command": helper, "args": []string{"credential", account}, "timeout_ms": 30000, "refresh_interval_ms": 0},
+		"auth": map[string]any{"command": helper, "args": []string{"credential", account}, "timeout_ms": helperTimeoutMS, "refresh_interval_ms": helperRefreshMS},
 	}}}
 	// An implicit model_providers parent may already be explicit in the user's file.
 	provider, e := toml.Marshal(definition)
@@ -212,6 +140,9 @@ func newConfig(src []byte, model, helper, account string) ([]byte, error) {
 	if check["model"] != model || check["model_provider"] != providerID {
 		return nil, errors.New("配置回读校验失败")
 	}
+	if profileConflict(check, providerID) {
+		return nil, errors.New(profileHelp)
+	}
 	return result, nil
 }
 func loadJournal(path string) (journal, bool, error) {
@@ -226,86 +157,87 @@ func loadJournal(path string) (journal, bool, error) {
 	return j, true, nil
 }
 
-func matchesManagedConfig(config, state string) (bool, error) {
-	j, exists, err := loadJournal(state)
-	if !exists || err != nil {
-		return false, err
-	}
-	path, err := filepath.EvalSymlinks(config)
+func accountFor(config string) string {
+	return digest([]byte(filepath.Dir(config)))[:24]
+}
+
+// Keep the pre-consent bytes across pairing, model discovery and the write.
+// A second read at commit time must never become a new, unapproved baseline.
+type configSnapshot struct {
+	src    []byte
+	exists bool
+	record journal
+	found  bool
+}
+
+func readSnapshot(config, state string) (s configSnapshot, err error) {
+	s.src, s.exists, err = readOptional(config)
 	if err != nil {
-		return false, err
+		return s, err
 	}
-	src, exists, err := readOptional(path)
-	return exists && digest(src) == j.After, err
+	s.record, s.found, err = loadJournal(state)
+	return s, err
+}
+
+func (s configSnapshot) original() ([]byte, error) {
+	j := s.record
+	if !s.found {
+		return s.src, nil
+	}
+	if d := digest(s.src); s.exists && (d == j.After || d == j.Previous) ||
+		s.exists == j.Existed && bytes.Equal(s.src, j.Before) {
+		return j.Before, nil
+	}
+	return nil, errors.New("配置已在助手之外修改，当前文件和撤销记录均已保留。请先备份并合并改动，恢复助手写入时的版本后再重试。")
 }
 
 func verifyAppliedConfig(config, state, model, helper string) error {
-	src, exists, err := readOptional(config)
+	s, err := readSnapshot(config, state)
 	if err != nil {
 		return err
 	}
-	record, found, err := loadJournal(state)
-	if err != nil {
-		return err
-	}
-	var got struct {
-		Model     string
-		Provider  string `toml:"model_provider"`
-		Providers map[string]struct {
-			BaseURL string `toml:"base_url"`
-			WireAPI string `toml:"wire_api"`
-			Auth    struct {
-				Command string
-				Args    []string
-			}
-		} `toml:"model_providers"`
-	}
-	if !exists || !found || digest(src) != record.After || toml.Unmarshal(src, &got) != nil {
+	var root table
+	if !s.exists || !s.found || digest(s.src) != s.record.After || toml.Unmarshal(s.src, &root) != nil {
 		return errors.New("当前文件与撤销记录不匹配")
 	}
-	provider := got.Providers[providerID]
-	account := digest([]byte(filepath.Dir(config)))[:24]
-	if got.Model != model || got.Provider != providerID || provider.BaseURL != relayBaseURL ||
-		provider.WireAPI != "responses" || provider.Auth.Command != helper ||
-		len(provider.Auth.Args) != 2 || provider.Auth.Args[0] != "credential" || provider.Auth.Args[1] != account {
-		return errors.New("磁盘上的模型、网关或凭据助手与预期不一致")
+	if root["model"] != model || profileConflict(root, providerID) {
+		return errors.New("磁盘上的模型或 profile 与预期不一致")
+	}
+	if issue := providerIssue(root, helper, accountFor(config)); issue != "" {
+		return errors.New(issue)
 	}
 	return nil
 }
-func applyConfig(config, state, model, helper string) error {
-	src, exists, e := readOptional(config)
+
+func (s configSnapshot) checkCurrent(config, state string) error {
+	now, err := readSnapshot(config, state)
+	if err != nil {
+		return err
+	}
+	a, b := s.record, now.record
+	if s.exists != now.exists || !bytes.Equal(s.src, now.src) || s.found != now.found ||
+		a.After != b.After || a.Previous != b.Previous || a.Existed != b.Existed || !bytes.Equal(a.Before, b.Before) {
+		return errors.New("配置或撤销记录刚被其他程序修改，操作已取消")
+	}
+	return nil
+}
+
+func (s *configSnapshot) apply(config, state, model, helper string) error {
+	base, e := s.original()
 	if e != nil {
 		return e
 	}
-	j, found, e := loadJournal(state)
+	j := s.record
+	if s.found && s.exists && digest(s.src) == j.After && verifyAppliedConfig(config, state, model, helper) == nil {
+		return s.checkCurrent(config, state)
+	}
+	result, e := newConfig(base, model, helper, accountFor(config))
 	if e != nil {
 		return e
 	}
-	base := src
-	if found {
-		if digest(src) == j.After {
-			m, e := configModel(src)
-			if e != nil {
-				return e
-			}
-			if m == model && verifyAppliedConfig(config, state, model, helper) == nil {
-				return nil
-			}
-			// A repair may pick a different model. Keep the original pre-install bytes for undo.
-			base = j.Before
-		} else if exists && digest(src) == j.Previous {
-			base = j.Before
-		} else if digest(src) != digest(j.Before) || exists != j.Existed {
-			return errors.New("配置已在安装器之外更新，保留当前文件和撤销记录")
-		}
-	}
-	result, e := newConfig(base, model, helper, digest([]byte(filepath.Dir(config)))[:24])
-	if e != nil {
-		return e
-	}
-	if !found {
-		j = journal{Before: src, Existed: exists}
-	} else if exists && digest(src) == j.After {
+	if !s.found {
+		j = journal{Before: s.src, Existed: s.exists}
+	} else if s.exists && digest(s.src) == j.After {
 		j.Previous = j.After
 	}
 	j.After = digest(result)
@@ -313,18 +245,26 @@ func applyConfig(config, state, model, helper string) error {
 	if e != nil {
 		return e
 	}
+	if len(b) > 4<<20 || len(result) > 4<<20 {
+		return errors.New("配置或撤销记录过大，已取消写入")
+	}
+	if e = s.checkCurrent(config, state); e != nil {
+		return e
+	}
 	if e = atomicFile(state, b); e != nil {
 		return e
 	}
-	current, currentlyExists, e := readOptional(config)
-	if e != nil {
+	s.record, s.found = j, true
+	if e = s.checkCurrent(config, state); e != nil {
 		return e
 	}
-	if exists != currentlyExists || !bytes.Equal(src, current) {
-		return errors.New("配置刚被其他程序修改，已取消写入")
+	if e = atomicFile(config, result); e != nil {
+		return e
 	}
-	return atomicFile(config, result)
+	s.src, s.exists = result, true
+	return nil
 }
+
 func undoConfig(config, state string) error {
 	j, found, e := loadJournal(state)
 	if !found || e != nil {

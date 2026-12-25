@@ -4,8 +4,8 @@ umask 077
 cd "$(dirname "$0")"
 bundle="$(pwd -P)"
 mode=connect
-case "${1:-}" in connect|test|undo) mode="$1"; shift;; esac
-case "$mode" in connect|test|undo) ;; *) echo "Usage: $0 [connect|test|undo] [-model NAME]" >&2; exit 2;; esac
+case "${1:-}" in connect|detect|test|undo) mode="$1"; shift;; esac
+case "$mode" in connect|detect|test|undo) ;; *) echo "Usage: $0 [connect|detect|test|undo] [-model NAME]" >&2; exit 2;; esac
 [[ "$(uname -s)" == Darwin ]] || { echo 'Requires macOS.' >&2; exit 1; }
 if [[ "$(uname -m)" == arm64 ]]; then arch=arm64; else arch=amd64; fi
 source_helper="bin/aibj-connect-$arch"
@@ -14,7 +14,19 @@ expected="$(awk -v name="$source_helper" '$2 == name {print $1}' SHA256SUMS)"
 [[ "$actual" == "$expected" ]] || { echo 'Helper checksum mismatch.' >&2; exit 1; }
 if [[ "$mode" != connect ]]; then exec "$source_helper" "$mode" "$@"; fi
 status="$("$source_helper" detect "$@")"
-case "$status" in configured|ready) ;; *) echo 'Unexpected config check result.' >&2; exit 1;; esac
+case "$status" in
+  configured|ready) ;;
+  manual|repair)
+    [[ -t 0 && -t 2 ]] || exit 1
+    for arg in "$@"; do
+      case "$arg" in --yes|-yes|--yes=true|-yes=true) exit 1;; esac
+    done
+    read -r -p '是否安装当前版本的凭据助手，并继续备份、切换或修复提供方？原登录凭据将保留。 [y/N] ' answer
+    [[ "$answer" == [yY] ]] || { echo '已取消，保留原配置和助手。' >&2; exit 1; }
+    set -- "$@" -reconfigure ;;
+  conflict) exit 1 ;;
+  *) echo 'Unexpected config check result.' >&2; exit 1 ;;
+esac
 verify() {
   /usr/bin/codesign --verify --deep --strict -R='anchor apple generic and identifier "com.openai.codex" and certificate leaf[subject.OU] = "2DC432GLL2"' "$1" &&
   /usr/sbin/spctl --assess --type execute "$1"
@@ -82,7 +94,7 @@ if [[ -z "$app" ]]; then
   fi
 fi
 if [[ "$status" == configured ]]; then
-  echo 'Codex 桌面端已就绪。请打开应用，在新 Codex 对话中使用已有网关。'
+  echo '请完全退出并重新打开 ChatGPT，在新 Codex 对话中核对提供方和模型。'
   exit 0
 fi
 helper="$HOME/Library/Application Support/AIBJ/CodexConnect/bin/aibj-connect"

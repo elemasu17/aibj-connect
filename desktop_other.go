@@ -2,7 +2,19 @@
 
 package main
 
-import "errors"
+import (
+	"errors"
+	"os"
+	"path/filepath"
+)
+
+func installedHelperPath() (string, error) {
+	dir, err := os.UserConfigDir()
+	if err != nil {
+		return "", err
+	}
+	return filepath.Join(dir, "AIBJ", "CodexConnect", "bin", "aibj-connect"), nil
+}
 
 func requireOfficialDesktop() error { return nil }
 

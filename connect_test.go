@@ -192,6 +192,11 @@ func TestCompletionAfterConfigReadback(t *testing.T) {
 					input = "y\n\nn\n"
 				}
 			}
+			if tc.action == "test" {
+				if err := applyConfig(config, state, "available", exe); err != nil {
+					t.Fatal(err)
+				}
+			}
 			err = setupGateway(context.Background(), tc.action, config, state, tc.options, bufio.NewReader(strings.NewReader(input)), r, v)
 			if (err != nil) != tc.wantErr || (opens == 1) != tc.wantOpen || opens > 1 {
 				t.Fatalf("setup err=%v browser opens=%d", err, opens)
@@ -207,6 +212,9 @@ func TestCompletionAfterConfigReadback(t *testing.T) {
 				t.Fatal(err)
 			}
 			out := string(log)
+			if strings.Contains(out, "-key") || strings.Contains(out, "请求已验证") {
+				t.Fatal("disclosed a key fragment or reported an unverified request")
+			}
 			started := tc.restartNow && !tc.restartFails
 			if strings.Contains(out, "ChatGPT 客户端已启动") != started ||
 				strings.Contains(out, "未能自动重启") != tc.restartFails ||

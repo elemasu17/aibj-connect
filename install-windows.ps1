@@ -1,6 +1,6 @@
 [CmdletBinding()]
 param(
-    [ValidateSet('connect','test','undo','provision-media')] [string]$Action = 'connect',
+    [ValidateSet('connect','detect','test','undo','provision-media')] [string]$Action = 'connect',
     [string]$Model,
     [ValidateSet('key','device')] [string]$Auth,
     [ValidateSet('stable020','stable015','discount010')] [string]$Group,
@@ -113,6 +113,7 @@ if ($Action -ne 'connect') {
 if ($Action -eq 'connect') {
     $status = & $source detect @helperOptions
     if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+    if ($status -cin @('manual', 'repair', 'conflict')) { exit 1 }
     if ($status -cne 'ready' -and $status -cne 'configured') { throw 'Unexpected config check result.' }
     $pkg = Get-CodexPackage
     if (!$pkg) {
@@ -131,7 +132,7 @@ if ($Action -eq 'connect') {
         if (!$pkg) { throw 'Store-signed desktop package unavailable for this user. Sign out and back in after provisioning, then rerun.' }
     }
     if ($status -ceq 'configured') {
-        Write-Host 'Codex desktop is ready. Open a new Codex chat to use the existing gateway.'
+        Write-Host 'Quit and reopen ChatGPT, then check the provider and model in a new Codex chat.'
         exit 0
     }
     $dir = Split-Path -Parent $helper
