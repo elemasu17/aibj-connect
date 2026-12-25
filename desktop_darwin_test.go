@@ -41,7 +41,15 @@ func TestConfiguredGatewayEnsuresDesktop(t *testing.T) {
 			}
 			code := `#!/bin/sh
 case "$1" in
-detect) echo configured ;;
+detect)
+  if [ "${2:-}" = "-reconfigure" ] && [ "${AIBJ_TEST_ROUTE:-}" != conflict ]; then
+    echo ready
+  else
+    echo "${AIBJ_TEST_ROUTE:-configured}"
+  fi ;;
+connect-wrapper)
+  [ "$#" = 2 ] && [ "$2" = "-reconfigure" ] || exit 99
+  touch "$HOME/confirmed" ;;
 download-desktop)
   [ "$#" = 2 ] && [ -d "$2" ] || exit 98
   echo synthetic > "$2/Codex.dmg"
@@ -110,6 +118,71 @@ function /usr/bin/curl() { return 95; }
 			if _, e = os.Stat(filepath.Join(d, "Library", "Application Support")); !os.IsNotExist(e) {
 				t.Fatal("changed the helper for an already configured user")
 			}
+			if installed {
+				entry := func(status, option string) error {
+					attempt := exec.Command("/bin/bash", filepath.Join(d, "install.command"), "connect", option)
+					attempt.Env = append(cmd.Env, "AIBJ_TEST_ROUTE="+status)
+					return attempt.Run()
+				}
+				for _, status := range []string{"manual", "repair", "conflict"} {
+					if entry(status, "-yes") == nil {
+						t.Fatal("unconfirmed setup accepted", status)
+					}
+				}
+				if entry("conflict", "-reconfigure") == nil {
+					t.Fatal("conflict ignored")
+				}
+				if _, e := os.Stat(filepath.Join(d, "Library", "Application Support")); !os.IsNotExist(e) {
+					t.Fatal("copied helper before consent")
+				}
+				if err := entry("manual", "-reconfigure"); err != nil {
+					t.Fatal("explicit repair failed", err)
+				}
+				if _, e := os.Stat(filepath.Join(d, "confirmed")); e != nil {
+					t.Fatal("installed helper did not receive repair option", e)
+				}
+			}
 		})
+	}
+}
+
+func TestInstalledHelperIdentity(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	path, err := installedHelperPath()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
+		t.Fatal(err)
+	}
+	if helperIssue(path) == "" {
+		t.Fatal("missing helper accepted")
+	}
+	exe, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, err := os.ReadFile(exe)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, b, 0600); err != nil {
+		t.Fatal(err)
+	}
+	if helperIssue(path) == "" {
+		t.Fatal("non-executable helper accepted")
+	}
+	if err := os.Chmod(path, 0700); err != nil {
+		t.Fatal(err)
+	}
+	if issue := helperIssue(path); issue != "" {
+		t.Fatal(issue)
+	}
+	b[0] ^= 1
+	if err := os.WriteFile(path, b, 0700); err != nil {
+		t.Fatal(err)
+	}
+	if helperIssue(path) == "" {
+		t.Fatal("different executable accepted")
 	}
 }

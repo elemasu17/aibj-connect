@@ -42,8 +42,14 @@ using System.IO;
 public class GroupArgv {
     public static int Main(string[] argv) {
         if (argv.Length == 0) return 0;
-        if (String.Join(" ", argv) == "detect") {
-            Console.WriteLine("configured");
+        if (argv[0] == "detect") {
+            string status = Environment.GetEnvironmentVariable("AIBJ_TEST_ROUTE") ?? "configured";
+            bool repair = Array.IndexOf(argv, "-reconfigure") >= 0;
+            Console.WriteLine(repair && status != "conflict" ? "ready" : status);
+            return 0;
+        }
+        if (String.Join(" ", argv) == "connect-wrapper -reconfigure") {
+            Console.WriteLine("repair confirmed");
             return 0;
         }
         if (argv.Length == 2 && argv[0] == "download-desktop") {
@@ -109,6 +115,29 @@ public class GroupArgv {
             [IO.File]::WriteAllText((Join-Path $bin.FullName 'registered'), 'ok')
         }
         function Start-Process { throw 'Unexpected process or elevation.' }
+        $entry = Join-Path $fixture 'install-windows.ps1'
+        $savedLocal = $env:LOCALAPPDATA
+        $savedRoute = $env:AIBJ_TEST_ROUTE
+        try {
+            $env:LOCALAPPDATA = $temp
+            $state.installed = $true
+            foreach ($result in 'manual','repair','conflict') {
+                $env:AIBJ_TEST_ROUTE = $result
+                $detected = & $entry -Action detect
+                if ($LASTEXITCODE -ne 0 -or $detected -cne $result) { throw 'Wrong detection result.' }
+                & $entry -Yes
+                if ($LASTEXITCODE -ne 1) { throw 'Unconfirmed change was allowed.' }
+            }
+            & $entry -Reconfigure
+            if ($LASTEXITCODE -ne 1 -or (Test-Path -LiteralPath (Join-Path $temp 'AIBJ'))) { throw 'Conflict changed the installation.' }
+            $env:AIBJ_TEST_ROUTE = 'manual'
+            $receipt = & $entry -Reconfigure
+            if ($LASTEXITCODE -ne 0 -or $receipt -ne 'repair confirmed') { throw 'Repair option did not reach the installed helper.' }
+        } finally {
+            $env:LOCALAPPDATA = $savedLocal
+            $env:AIBJ_TEST_ROUTE = $savedRoute
+            $state.installed = $false
+        }
         foreach ($attempt in 1,2) {
             & (Join-Path $fixture 'install-windows.ps1')
             if ($LASTEXITCODE -ne 0 -or !$state.installed -or [IO.File]::ReadAllLines($log).Length -ne 1 -or (Test-Path -LiteralPath $state.path)) {

@@ -2,34 +2,57 @@ package main
 
 import (
 	"bytes"
+	"net/http"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/zalando/go-keyring"
 )
+
+func applyConfig(config, state, model, helper string) error {
+	s, err := readSnapshot(config, state)
+	if err != nil {
+		return err
+	}
+	return s.apply(config, state, model, helper)
+}
 
 func TestSelectedRelay(t *testing.T) {
 	const custom = "[model_providers.external]\nbase_url='https://z.aibj.me/v1/'\n"
-	for _, tc := range []struct{ name, config, message string }{
-		{"existing custom", "model_provider='external'\n" + custom, "已经接入"},
-		{"built-in", "openai_base_url='https://Z.AIBJ.ME:443/v1'\n", "已经接入 AIBJ（https://z.aibj.me/v1）"},
-		{"inactive", custom, ""},
-		{"another provider", "model_provider='other'\nopenai_base_url='https://z.aibj.me/v1'\n" + custom, ""},
-		{"unselected profile", custom + "[profiles.dev]\nmodel_provider='external'\n", ""},
-		{"legacy selected", "profile='dev'\n" + custom + "[profiles.dev]\nmodel_provider='external'\n", "旧版默认 profile"},
-		{"legacy overrides root", "profile='dev'\nmodel_provider='external'\n" + custom + "[profiles.dev]\nmodel_provider='openai'\n", "旧版默认 profile"},
-		{"legacy inherited", "profile='dev'\nmodel_provider='external'\n" + custom + "[profiles.dev]\nmodel='changed'\n", "已经接入"},
-		{"unrelated path", "openai_base_url='https://z.aibj.me/v2'", ""},
-		{"different host", "openai_base_url='https://z.aibj.me.example.org/v1'", ""},
-		{"userinfo", "openai_base_url='https://me@z.aibj.me/v1'", ""},
-		{"wrong port", "openai_base_url='https://z.aibj.me:9443/v1'", ""},
-		{"query string", "openai_base_url='https://z.aibj.me/v1?route=other'", ""},
+	for _, tc := range []struct {
+		name, config string
+		want         routeStatus
+	}{
+		{"fresh", "", ready},
+		{"existing custom", "model_provider='external'\n" + custom, manual},
+		{"built-in", "openai_base_url='https://Z.AIBJ.ME:443/v1'\n", manual},
+		{"inactive", custom, ready},
+		{"another provider", "model_provider='other'\nopenai_base_url='https://z.aibj.me/v1'\n" + custom, ready},
+		{"unselected profile", custom + "[profiles.dev]\nmodel_provider='external'\n", ready},
+		{"legacy selected", "profile='dev'\n" + custom + "[profiles.dev]\nmodel_provider='external'\n", conflict},
+		{"legacy overrides root", "profile='dev'\nmodel_provider='external'\n" + custom + "[profiles.dev]\nmodel_provider='openai'\n", conflict},
+		{"legacy inherited", "profile='dev'\nmodel_provider='external'\n" + custom + "[profiles.dev]\nmodel='changed'\n", manual},
+		{"same address different providers", "profile='dev'\nopenai_base_url='" + relayBaseURL + "'\n" + custom + "[profiles.dev]\nmodel_provider='external'\n", conflict},
+		{"malformed override", "profile='dev'\nopenai_base_url=[]\n[profiles.dev]\nopenai_base_url=[]", conflict},
+		{"missing profile", "profile='missing'", conflict},
+		{"profile after switch", "profile='dev'\n[profiles.dev.model_providers.aibj-connect]\nenv_key='other'", conflict},
+		{"orphan definition", "model_provider='aibj-connect'\n[model_providers.aibj-connect]\nbase_url='" + relayBaseURL + "'", conflict},
+		{"inactive reserved name", "[model_providers.aibj-connect]\nbase_url='" + relayBaseURL + "'", conflict},
+		{"missing definition", "model_provider='aibj-connect'", repair},
+		{"unrelated path", "openai_base_url='https://z.aibj.me/v2'", ready},
+		{"different host", "openai_base_url='https://z.aibj.me.example.org/v1'", ready},
+		{"userinfo", "openai_base_url='https://me@z.aibj.me/v1'", ready},
+		{"wrong port", "openai_base_url='https://z.aibj.me:9443/v1'", ready},
+		{"query string", "openai_base_url='https://z.aibj.me/v1?route=other'", ready},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			msg, e := configuredMessage([]byte(tc.config))
-			if e != nil || (tc.message == "") != (msg == "") || !strings.Contains(msg, tc.message) {
-				t.Fatalf("message %q, err %v", msg, e)
+			s := configSnapshot{src: []byte(tc.config), exists: tc.config != ""}
+			a, e := s.assess("config.toml", nil)
+			if e != nil || a.status != tc.want || a.canConnect(true) != (tc.want != conflict) || a.canConnect(false) != (tc.want == ready) {
+				t.Fatalf("got %+v, err %v", a, e)
 			}
 		})
 	}
@@ -70,6 +93,13 @@ func TestPreflightBeforeSetup(t *testing.T) {
 		for i, arg := range os.Args {
 			if arg == "--" {
 				os.Args = append([]string{"aibj-connect"}, os.Args[i+1:]...)
+				http.DefaultTransport = msixTransport(func(*http.Request) (*http.Response, error) {
+					panic("unexpected network call during preflight")
+				})
+				keyring.MockInit()
+				if err := (osVault{accountFor(filepath.Join(os.Getenv("CODEX_HOME"), "config.toml"))}).save(pairing{Key: "synthetic-sensitive", Source: "key"}); err != nil {
+					os.Exit(2)
+				}
 				main()
 				os.Exit(0)
 			}
@@ -100,20 +130,20 @@ func TestPreflightBeforeSetup(t *testing.T) {
 		if args[0] == "detect" && strings.TrimSpace(string(stdout)) != expected {
 			t.Fatalf("unexpected detect stdout: %q", stdout)
 		}
-		if (args[0] == "connect" || args[0] == "connect-wrapper" || expected == "configured") && !strings.Contains(stderr.String(), accountURL) {
-			t.Fatalf("missing account link: %q", stderr.String())
+		if bytes.Contains(b, []byte("已经接入")) || bytes.Contains(b, []byte("请求已验证")) {
+			t.Fatal("a local check overstated connectivity")
 		}
 		if bytes.Contains(b, []byte(completionURL)) {
 			t.Fatal("preflight should not offer setup completion")
 		}
 	}
 	for i := 0; i < 2; i++ {
-		invoke(0, "尚未测试连接", "connect", "-yes")
+		invoke(1, "仅地址指向", "connect", "-yes")
 	}
-	invoke(0, "configured", "detect")
-	invoke(10, "已经接入", "connect-wrapper")
+	invoke(0, "manual", "detect")
+	invoke(1, "-Reconfigure", "connect-wrapper")
 	invoke(0, "ready", "detect", "-reconfigure")
-	invoke(0, "用量记录核对请求时间及模型", "test")
+	invoke(1, "用量记录核对请求时间", "test", "-probe")
 	if b, e := os.ReadFile(file); e != nil || !bytes.Equal(b, src) {
 		t.Fatal("existing configuration changed")
 	}
@@ -124,4 +154,49 @@ func TestPreflightBeforeSetup(t *testing.T) {
 		t.Fatal(e)
 	}
 	invoke(0, "ready", "detect")
+	invoke(1, "未发送测试请求", "test", "-yes")
+	if e := os.WriteFile(file, []byte("openai_base_url='"+relayBaseURL+"'"), 0600); e != nil {
+		t.Fatal(e)
+	}
+	invoke(0, "manual", "detect")
+	invoke(1, "未发送测试请求", "test", "-yes")
+	t.Setenv("HOME", base)
+	t.Setenv("APPDATA", filepath.Join(base, "side-effects"))
+	t.Setenv("XDG_CONFIG_HOME", filepath.Join(base, "side-effects"))
+	t.Setenv("CODEX_HOME", dir)
+	_, work, err := location()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(work, 0700); err != nil {
+		t.Fatal(err)
+	}
+	exe, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	state := filepath.Join(work, "undo.json")
+	if err := applyConfig(file, state, "available", filepath.Join(base, "missing")); err != nil {
+		t.Fatal(err)
+	}
+	invoke(0, "repair", "detect")
+	invoke(1, "-reconfigure", "connect", "-yes")
+	invoke(1, "未发送测试请求", "test", "-probe")
+	if err := applyConfig(file, state, "available", exe); err != nil {
+		t.Fatal(err)
+	}
+	invoke(0, "configured", "detect")
+	invoke(0, "助手配置完整", "connect", "-yes")
+	invoke(10, "尚未验证模型请求", "connect-wrapper")
+	invoke(0, "ready", "detect", "-reconfigure")
+	current, err := os.ReadFile(file)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = os.WriteFile(file, append(current, []byte("# user edit\n")...), 0600); err != nil {
+		t.Fatal(err)
+	}
+	invoke(0, "conflict", "detect", "-reconfigure")
+	invoke(1, "助手之外修改", "connect", "-yes", "-reconfigure")
+	invoke(1, "未发送测试请求", "test", "-probe")
 }

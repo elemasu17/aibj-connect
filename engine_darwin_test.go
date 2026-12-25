@@ -56,7 +56,9 @@ func TestBundledEngine(t *testing.T) {
 	if e := os.WriteFile(helper, []byte("#!/bin/sh\n[ \"$1\" = credential ] && [ \"$2\" = mock ] && printf '%s\\n' synthetic-engine-only\n"), 0700); e != nil {
 		t.Fatal(e)
 	}
-	cfg, e := newConfig([]byte("cli_auth_credentials_store='file'\n"), "gpt-6-sol", helper, "mock")
+	// A retained built-in endpoint must stay inactive after switching providers.
+	before := "cli_auth_credentials_store='file'\nopenai_base_url='" + s.URL + "/inactive'\n"
+	cfg, e := newConfig([]byte(before), "gpt-6-sol", helper, "mock")
 	if e != nil {
 		t.Fatal(e)
 	}

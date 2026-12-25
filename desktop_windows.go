@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bufio"
 	"bytes"
 	"crypto/sha256"
 	"errors"
@@ -218,8 +219,8 @@ func installWindowsHelper(source, dest string) error {
 	return os.Rename(candidate, dest)
 }
 
-func consoleCommand(path, action string) *exec.Cmd {
-	cmd := exec.Command(path, action)
+func consoleCommand(path string, args ...string) *exec.Cmd {
+	cmd := exec.Command(path, args...)
 	cmd.Stdin, cmd.Stdout, cmd.Stderr = os.Stdin, os.Stdout, os.Stderr
 	return cmd
 }
@@ -243,8 +244,12 @@ func runDesktopAction(action string) error {
 	if err := preflight.Run(); err != nil {
 		return err
 	}
-	status := strings.TrimSpace(output.String())
-	if status != "ready" && status != "configured" {
+	status := routeStatus(strings.TrimSpace(output.String()))
+	switch status {
+	case conflict:
+		return errors.New("请先处理上述配置冲突，原设置已保留")
+	case ready, configured, manual, repair:
+	default:
 		return errors.New("无法确认 Codex 配置状态")
 	}
 	if action == "prepare-desktop" {
@@ -253,9 +258,9 @@ func runDesktopAction(action string) error {
 	if err := requireOfficialDesktop(); err != nil {
 		return err
 	}
-	if status == "configured" {
-		fmt.Fprintln(os.Stderr, "请打开官方桌面端，新建 Codex 对话以使用已有配置。")
-		return nil
+	args, err := desktopConnectArgs(status, bufio.NewReader(os.Stdin))
+	if err != nil || len(args) == 0 {
+		return err
 	}
 	dest, err := installedHelperPath()
 	if err != nil {
@@ -264,5 +269,24 @@ func runDesktopAction(action string) error {
 	if err := installWindowsHelper(source, dest); err != nil {
 		return fmt.Errorf("安装当前用户的凭据助手失败：%w", err)
 	}
-	return consoleCommand(dest, "connect").Run()
+	return consoleCommand(dest, args...).Run()
+}
+
+// Ask before copying the helper. Installing a replacement may itself repair
+// the existing command, so pass the user's choice through the second check.
+func desktopConnectArgs(status routeStatus, in *bufio.Reader) ([]string, error) {
+	switch status {
+	case configured:
+		fmt.Fprintln(os.Stderr, desktopCheck)
+		return nil, nil
+	case ready:
+		return []string{"connect"}, nil
+	case manual, repair:
+		if !confirm(in, "是否安装当前版本的凭据助手，并继续备份、切换或修复提供方？原登录凭据将保留。") {
+			return nil, errors.New("已取消，保留原配置和助手")
+		}
+		return []string{"connect", "-reconfigure"}, nil
+	default:
+		return nil, errors.New("请先处理配置冲突，原设置已保留")
+	}
 }

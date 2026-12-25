@@ -203,7 +203,7 @@ func isGUIAction(action string) bool {
 
 func run() error {
 	if len(os.Args) < 2 {
-		return errors.New("使用发布包内的安装脚本，或执行 connect / test / undo")
+		return errors.New("使用发布包内的安装脚本，或执行 detect / connect / test / undo")
 	}
 	action := os.Args[1]
 	if action == "download-desktop" || action == "cleanup-desktop" {
@@ -278,77 +278,19 @@ func run() error {
 	}
 	config := filepath.Join(dir, "config.toml")
 	state := filepath.Join(work, "undo.json")
-	if action == "test" {
-		message, err := inspectRoute(config)
-		if err != nil {
-			return err
-		}
-		if message != "" {
-			known, err := matchesManagedConfig(config, state)
-			if err != nil {
-				return err
-			}
-			if !known {
-				fmt.Fprintln(os.Stderr, message+" 请在桌面端新建 Codex 对话，确认提供方和模型，发送一句简短提问，再到 "+accountOrigin+" 用量记录核对请求时间及模型。此次测试需使用你现有提供方的凭据。")
-				return nil
-			}
-		}
-	}
-	if action == "connect" || action == "detect" {
-		message, e := inspectRoute(config)
-		if e != nil {
-			return e
-		}
-		if message != "" && !*reconfigure {
-			fmt.Fprintln(os.Stderr, message+" 已保留当前设置。尚未测试连接，需要修复时可使用 -reconfigure（Windows 为 -Reconfigure）。")
-			fmt.Fprintln(os.Stderr, "我的账户与余额兑换："+accountURL)
-			if action == "detect" {
-				fmt.Fprintln(os.Stdout, "configured")
-			}
-			if wrapperConnect {
-				return errSkipDesktop
-			} // The platform wrapper translates this no-op into a successful exit.
-			return nil
-		}
-		if action == "detect" {
-			fmt.Fprintln(os.Stdout, "ready")
-			return nil
-		}
-		if e := requireOfficialDesktop(); e != nil {
-			return e
-		}
-	}
-	if e = os.MkdirAll(work, 0700); e != nil {
-		return e
-	}
-	lock := flock.New(filepath.Join(work, "setup.lock"))
-	ok, e := lock.TryLock()
-	if e != nil {
-		return e
-	}
-	if !ok {
-		return errors.New("另一个安装器正在操作此关联")
-	}
-	defer lock.Unlock()
 	v := osVault{filepath.Base(work)}
 	in := bufio.NewReader(&consoleInput{source: os.Stdin, terminal: term.IsTerminal(int(os.Stdin.Fd()))})
-	if action == "undo" {
-		if !confirm(in, "恢复原配置并从本机移除凭据？服务端密钥需在账户中撤销。") {
-			return errors.New("操作已取消")
-		}
-		if e = undoConfig(config, state); e != nil {
-			return e
-		}
-		return v.clear()
-	}
 	r := relay{relayOrigin, &http.Client{Timeout: 45 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}}
 	options := setupOptions{model: *model, auth: *auth, group: requestedGroup, yes: *yes, probe: *probe, deviceCode: *deviceCode,
 		interactive: term.IsTerminal(int(os.Stdin.Fd())) && term.IsTerminal(int(os.Stderr.Fd())), openBrowser: openBrowser,
-		askRestart: askDesktopRestart, restart: restartDesktop}
+		askRestart: askDesktopRestart, restart: restartDesktop, checkDesktop: requireOfficialDesktop,
+		reconfigure: *reconfigure, wrapper: wrapperConnect}
 	return setupGateway(context.Background(), action, config, state, options, in, r, v)
 }
 
 type setupOptions struct {
+	reconfigure, wrapper                bool
+	checkDesktop                        func() error
 	model, auth                         string
 	group                               int
 	yes, probe, interactive, deviceCode bool
@@ -381,14 +323,98 @@ func offerDesktopRestart(options setupOptions, in *bufio.Reader) {
 	fmt.Fprintln(os.Stderr, "配置已保存。请完全退出并重新打开 ChatGPT 客户端，配置才能生效。")
 }
 
+// Decide before taking the setup lock, changing files or contacting the relay.
+func preflight(action string, a assessment, options setupOptions) (bool, error) {
+	switch action {
+	case "detect":
+		status := a.status
+		if options.reconfigure && a.canConnect(true) {
+			status = ready
+		}
+		if a.status != ready {
+			fmt.Fprintln(os.Stderr, a.message())
+		}
+		fmt.Fprintln(os.Stdout, status)
+		return false, nil
+	case "test":
+		if a.status != configured {
+			return false, errors.New(a.message() + "\n未发送测试请求。" + desktopCheck)
+		}
+		fmt.Fprintln(os.Stderr, a.message())
+		return true, nil
+	case "connect":
+		if !a.canConnect(options.reconfigure) {
+			if a.status != configured {
+				return false, errors.New(a.message())
+			}
+			fmt.Fprintln(os.Stderr, a.message(), desktopCheck)
+			fmt.Fprintln(os.Stderr, "我的账户与余额兑换："+accountURL)
+			if options.wrapper {
+				return false, errSkipDesktop
+			}
+			return false, nil
+		}
+		if options.checkDesktop != nil {
+			if err := options.checkDesktop(); err != nil {
+				return false, err
+			}
+		}
+		if a.status != ready {
+			fmt.Fprintln(os.Stderr, a.detail, "将备份并切换到助手提供方，原登录凭据不变。")
+		}
+		return true, nil
+	default:
+		return false, errors.New("未知操作")
+	}
+}
+
 func setupGateway(ctx context.Context, action, config, state string, options setupOptions, in *bufio.Reader, relay relay, v vault) error {
-	src, _, e := readOptional(config)
+	var snapshot configSnapshot
+	var e error
+	if action != "undo" {
+		snapshot, e = readSnapshot(config, state)
+		if e != nil {
+			return e
+		}
+		a, err := snapshot.assess(config, v)
+		if err != nil {
+			return err
+		}
+		if proceed, err := preflight(action, a, options); !proceed || err != nil {
+			return err
+		}
+	}
+	work := filepath.Dir(state)
+	if e = os.MkdirAll(work, 0700); e != nil {
+		return e
+	}
+	lock := flock.New(filepath.Join(work, "setup.lock"))
+	ok, e := lock.TryLock()
 	if e != nil {
 		return e
 	}
-	previous, e := configModel(src)
+	if !ok {
+		return errors.New("另一个安装器正在操作此关联")
+	}
+	defer lock.Unlock()
+	if action == "undo" {
+		if !confirm(in, "恢复原配置并从本机移除本助手关联？原登录凭据将保留，服务端密钥需在账户中撤销。") {
+			return errors.New("操作已取消")
+		}
+		if e = undoConfig(config, state); e != nil {
+			return e
+		}
+		return v.clear()
+	}
+	if e = snapshot.checkCurrent(config, state); e != nil {
+		return e
+	}
+	previous, e := configModel(snapshot.src)
 	if e != nil {
 		return e
+	}
+	if action == "test" && options.model != "" && options.model != previous {
+		return errors.New("请测试当前配置的模型，或先重新配置")
 	}
 	if action == "connect" {
 		fmt.Fprintln(os.Stderr, "新 Codex 对话的模型请求和发送的代码上下文将交给 "+relayHost+"，费用由使用的密钥及其分组决定。")
@@ -466,7 +492,7 @@ func setupGateway(ctx context.Context, action, config, state string, options set
 	}
 	selected := options.model
 	if selected == "" {
-		if slices.Contains(models, previous) {
+		if action == "test" || slices.Contains(models, previous) {
 			selected = previous
 		} else {
 			selected = models[0]
@@ -480,23 +506,20 @@ func setupGateway(ctx context.Context, action, config, state string, options set
 		if e != nil {
 			return e
 		}
+		if issue := helperIssue(helper); issue != "" {
+			return errors.New(issue)
+		}
 		if e = os.MkdirAll(filepath.Dir(config), 0700); e != nil {
 			return e
 		}
-		if e = applyConfig(config, state, selected, helper); e != nil {
+		if e = snapshot.apply(config, state, selected, helper); e != nil {
 			return fmt.Errorf("配置写入失败，已保留授权。重新运行接入即可继续：%w", e)
 		}
 		if e = verifyAppliedConfig(config, state, selected, helper); e != nil {
 			return fmt.Errorf("配置回读失败，已保留授权，需检查配置后重试：%w", e)
 		}
-		fmt.Fprintf(os.Stderr, "已写入并回读 Codex 配置：%s\n模型 %s，网关 %s。\n", config, selected, relayBaseURL)
-		if len(key) >= 8 {
-			suffix := key[len(key)-4:]
-			if strings.IndexFunc(suffix, func(r rune) bool { return r < 33 || r > 126 }) < 0 {
-				fmt.Fprintf(os.Stderr, "可到门户「API 密钥」核对本机使用的密钥，末四位为 %s。\n", suffix)
-			}
-		}
-		fmt.Fprintln(os.Stderr, "接入完成："+completionURL)
+		fmt.Fprintf(os.Stderr, "已写入并回读 Codex 用户配置。提供方 %s，模型 %s，网关 %s。%s\n", providerID, selected, relayBaseURL, localOnly)
+		fmt.Fprintln(os.Stderr, "配置完成："+completionURL)
 		fmt.Fprintln(os.Stderr, "我的账户与余额兑换："+accountURL)
 		fmt.Fprintln(os.Stderr, "用注册时的邮箱和密码登录账户。需要充值时，点击「购买兑换码」，购买后回到账户页面，输入兑换码并点击「兑换」。")
 		if options.interactive && !options.yes {
@@ -510,9 +533,13 @@ func setupGateway(ctx context.Context, action, config, state string, options set
 		fmt.Fprintln(os.Stderr, "已跳过可能计费的模型测试。")
 		return nil
 	}
+	// The restart and probe prompts can stay open while the user edits the file.
+	if e = snapshot.checkCurrent(config, state); e != nil {
+		return fmt.Errorf("未发送测试请求，%w", e)
+	}
 	if e = relay.probe(ctx, key, selected); e != nil {
 		return fmt.Errorf("模型探测失败，已保留本机关联，可运行 test 重试: %w", e)
 	}
-	fmt.Fprintln(os.Stderr, "网关流式响应测试通过。要验证 Codex 桌面端，请在官方桌面版中新建 Codex 对话并发送 OK。")
+	fmt.Fprintf(os.Stderr, "助手直连网关的 %s 流式请求已验证，桌面端尚未验证。%s\n", selected, desktopCheck)
 	return nil
 }

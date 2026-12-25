@@ -1,6 +1,6 @@
 [CmdletBinding()]
 param(
-    [ValidateSet('connect', 'test', 'undo')] [string]$Action = 'connect',
+    [ValidateSet('connect', 'detect', 'test', 'undo')] [string]$Action = 'connect',
     [ValidateSet('key', 'device')] [string]$Auth,
     [ValidateSet('stable020','stable015','discount010')] [string]$Group,
     [string]$Model,

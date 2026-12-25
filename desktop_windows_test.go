@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bufio"
 	"context"
 	"errors"
 	"os"
@@ -167,5 +168,27 @@ func TestWindowsDesktopRestart(t *testing.T) {
 	app.exe = other
 	if found, err := app.processes(false); err != nil || !found {
 		t.Fatalf("unrelated process did not survive restart: %t err=%v", found, err)
+	}
+}
+
+func TestWindowsDesktopRepairConsent(t *testing.T) {
+	for _, tc := range []struct {
+		status       routeStatus
+		answer, args string
+		blocked      bool
+	}{
+		{configured, "y", "", false},
+		{ready, "", "connect", false},
+		{manual, "", "", true},
+		{repair, "n", "", true},
+		{manual, "y", "connect -reconfigure", false},
+		{repair, "Y", "connect -reconfigure", false},
+		{conflict, "y", "", true},
+		{"unknown", "y", "", true},
+	} {
+		args, err := desktopConnectArgs(tc.status, bufio.NewReader(strings.NewReader(tc.answer+"\r\n")))
+		if (err != nil) != tc.blocked || strings.Join(args, " ") != tc.args {
+			t.Fatalf("status=%s answer=%q args=%v err=%v", tc.status, tc.answer, args, err)
+		}
 	}
 }
