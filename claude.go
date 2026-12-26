@@ -27,6 +27,9 @@ func isClaudeAction(action string) bool {
 	return false
 }
 
+// Tests replace this so they never edit the real shell profile or user PATH.
+var addClaudePath = ensureClaudePath
+
 type claudeInstaller func(ctx context.Context, interactive bool, report desktopProgress) (string, error)
 
 func runClaude(action string, args []string) error {
@@ -142,8 +145,9 @@ func setupClaude(ctx context.Context, action string, paths claudePaths, helper s
 	if err != nil {
 		return err
 	}
+	// Make the installed program usable even if authorization fails below.
+	addClaudePath(launcher)
 	if a.status == configured {
-		ensureClaudePath(launcher)
 		fmt.Fprintln(os.Stderr, "Claude Code 已接入 AIBJ。打开新的终端窗口，输入 claude 即可开始。")
 		return nil
 	}
@@ -158,6 +162,10 @@ func setupClaude(ctx context.Context, action string, paths claudePaths, helper s
 		fmt.Fprintln(os.Stderr, "Claude Code 使用「"+claudeGroupLabel+"」分组的设备密钥。")
 		return claudeGroupID, nil
 	})
+	if errors.Is(err, httpStatus(http.StatusBadRequest)) {
+		return errors.New("服务端暂未开放「" + claudeGroupLabel + "」分组的浏览器授权，本机设置未修改，Claude Code 已安装。\n" +
+			"可先在 " + accountOrigin + " 的「API 密钥」中创建该分组的密钥，再重新点「安装并配置」并选择「我已有 API Key」")
+	}
 	if err != nil {
 		return err
 	}
@@ -193,7 +201,6 @@ func setupClaude(ctx context.Context, action string, paths claudePaths, helper s
 	if got := assessClaude(check, record, found, command, v); got.status != configured {
 		return errors.New("Claude Code 设置回读校验失败：" + got.detail)
 	}
-	ensureClaudePath(launcher)
 	fmt.Fprintf(os.Stderr, "已写入 %s。网关 %s。\n", paths.settings, relayOrigin)
 	names := make([]string, 0, len(env))
 	for name := range env {

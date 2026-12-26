@@ -307,9 +307,18 @@ func TestClaudeAssess(t *testing.T) {
 	}
 }
 
+func recordPath(t *testing.T) *[]string {
+	var added []string
+	saved := addClaudePath
+	addClaudePath = func(launcher string) { added = append(added, launcher) }
+	t.Cleanup(func() { addClaudePath = saved })
+	return &added
+}
+
 func TestClaudeConnect(t *testing.T) {
 	for _, tc := range []string{"new device", "key without claude models", "install fails"} {
 		t.Run(tc, func(t *testing.T) {
+			added := recordPath(t)
 			p := claudeTestPaths(t)
 			v := &memoryVault{p: pairing{Key: "synthetic-claude-key", Source: "device", Group: claudeGroupID}}
 			models := []string{"claude-sonnet-4-6", "claude-haiku-4-5"}
@@ -340,6 +349,9 @@ func TestClaudeConnect(t *testing.T) {
 				t.Fatal("installer calls", installs)
 			}
 			_, statErr := os.Stat(p.settings)
+			if (len(*added) == 1) != (tc != "install fails") {
+				t.Fatal("PATH update", *added)
+			}
 			switch tc {
 			case "new device":
 				if err != nil {
@@ -355,6 +367,28 @@ func TestClaudeConnect(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// The server may not offer the Claude group for browser pairing yet. The
+// installed program must still be on PATH and the settings left untouched.
+func TestClaudeConnectGroupUnavailable(t *testing.T) {
+	added := recordPath(t)
+	p := claudeTestPaths(t)
+	r := mockRelay(t, func(w http.ResponseWriter, q *http.Request) {
+		if q.URL.Path != "/api/v1/auth/codex-local/start" {
+			t.Errorf("unexpected request %s", q.URL.Path)
+		}
+		http.Error(w, `{"code":400,"reason":"CODEX_LOCAL_INVALID"}`, http.StatusBadRequest)
+	})
+	install := func(context.Context, bool, desktopProgress) (string, error) { return filepath.Join(p.dir, "claude"), nil }
+	v := &memoryVault{}
+	err := setupClaude(context.Background(), "claude-connect", p, "/helper", setupOptions{yes: true, auth: "device"}, bufio.NewReader(strings.NewReader("")), r, v, install)
+	if err == nil || !strings.Contains(err.Error(), "我已有 API Key") || len(*added) != 1 {
+		t.Fatal(err, *added)
+	}
+	if _, statErr := os.Stat(p.settings); statErr == nil || v.p != (pairing{}) {
+		t.Fatal("settings or association written")
 	}
 }
 
