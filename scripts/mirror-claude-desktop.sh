@@ -24,7 +24,14 @@ for platform in "${platforms[@]}"; do
   dir="$work/$version/${platform//\//-}"
   mkdir -p "$dir"
   echo "Downloading $platform $version" >&2
-  curl -fL --proto '=https' --retry 3 -C - -o "$dir/$file" "$location"
+  # The CDN can drop long transfers (curl exit 18), which --retry does not
+  # cover. Resume from the partial file a few times before giving up.
+  for attempt in 1 2 3 4 5 6; do
+    curl -fL --proto '=https' --retry 3 -C - -o "$dir/$file" "$location" && break
+    [[ $attempt -lt 6 ]] || { echo "Download failed for $platform" >&2; exit 1; }
+    echo "Resuming $platform (attempt $((attempt + 1)))" >&2
+    sleep 5
+  done
   files+=("$platform=$file")
 done
 
