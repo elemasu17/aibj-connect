@@ -31,7 +31,7 @@
 }
 
 - (void)runAction:(NSButton *)sender {
-    NSArray *names = @[@"connect", @"test", @"undo"];
+    NSArray *names = @[@"connect", @"test", @"undo", @"claude-connect", @"claude-test", @"claude-undo"];
     NSURL *file = [[NSBundle mainBundle] URLForResource:names[sender.tag] withExtension:@"command"];
     NSURL *terminal = [NSWorkspace.sharedWorkspace URLForApplicationWithBundleIdentifier:@"com.apple.Terminal"];
     if (!file || !terminal) {
@@ -49,29 +49,37 @@
 
 - (void)applicationDidFinishLaunching:(NSNotification *)notification {
     self.openBrowser = ^BOOL(NSURL *url) { return [NSWorkspace.sharedWorkspace openURL:url]; };
-    self.window = [[NSWindow alloc] initWithContentRect:NSMakeRect(0, 0, 500, 200)
+    self.window = [[NSWindow alloc] initWithContentRect:NSMakeRect(0, 0, 500, 300)
         styleMask:NSWindowStyleMaskTitled | NSWindowStyleMaskClosable | NSWindowStyleMaskMiniaturizable
         backing:NSBackingStoreBuffered defer:NO];
-    self.window.title = @"AIBJ Codex Connect";
-    NSTextField *title = [NSTextField labelWithString:@"Codex 桌面接入"];
+    self.window.title = @"AIBJ Connect";
+    NSTextField *title = [NSTextField labelWithString:@"AIBJ Connect"];
     title.font = [NSFont boldSystemFontOfSize:23];
-    title.frame = NSMakeRect(24, 143, 280, 33);
+    title.frame = NSMakeRect(24, 243, 280, 33);
     [self.window.contentView addSubview:title];
     NSTextField *endpoint = [NSTextField labelWithString:@"网关   z.aibj.me"];
-    endpoint.frame = NSMakeRect(24, 115, 280, 23);
+    endpoint.frame = NSMakeRect(24, 215, 280, 23);
     [self.window.contentView addSubview:endpoint];
     NSButton *account = [NSButton buttonWithTitle:@"账户与额度" target:self action:@selector(openAccount:)];
-    account.frame = NSMakeRect(320, 123, 143, 34);
+    account.frame = NSMakeRect(320, 223, 143, 34);
     [self.window.contentView addSubview:account];
+    NSArray *sections = @[@"Codex（ChatGPT 桌面版）", @"Claude Code（终端）"];
     NSArray *labels = @[@"安装并配置", @"测试连接", @"恢复配置"];
-    for (NSInteger i = 0; i < 3; i++) {
-        NSButton *button = [NSButton buttonWithTitle:labels[i] target:self action:@selector(runAction:)];
-        button.tag = i;
-        button.frame = NSMakeRect(20 + 150 * i, 64, 143, 34);
-        [self.window.contentView addSubview:button];
-        if (i == 0) button.keyEquivalent = @"\r";
+    for (NSInteger row = 0; row < 2; row++) {
+        CGFloat top = 180 - 80 * row;
+        NSTextField *heading = [NSTextField labelWithString:sections[row]];
+        heading.font = [NSFont boldSystemFontOfSize:13];
+        heading.frame = NSMakeRect(24, top, 300, 20);
+        [self.window.contentView addSubview:heading];
+        for (NSInteger i = 0; i < 3; i++) {
+            NSButton *button = [NSButton buttonWithTitle:labels[i] target:self action:@selector(runAction:)];
+            button.tag = row * 3 + i;
+            button.frame = NSMakeRect(20 + 150 * i, top - 40, 143, 34);
+            [self.window.contentView addSubview:button];
+            if (row == 0 && i == 0) button.keyEquivalent = @"\r";
+        }
     }
-    self.status = [NSTextField wrappingLabelWithString:@"安装、测试和恢复操作将在系统终端中进行。"];
+    self.status = [NSTextField wrappingLabelWithString:@"安装、测试和恢复操作将在系统终端中进行。Claude Code 会从国内镜像下载。"];
     self.status.frame = NSMakeRect(24, 10, 452, 39);
     self.status.textColor = NSColor.secondaryLabelColor;
     [self.window.contentView addSubview:self.status];
@@ -89,7 +97,7 @@
         for (NSView *sibling in self.window.contentView.subviews) {
             if (sibling != account && NSIntersectsRect(sibling.frame, account.frame)) exit(4);
         }
-        for (NSString *name in @[@"connect", @"test", @"undo", @"install-macos"]) {
+        for (NSString *name in @[@"connect", @"test", @"undo", @"claude-connect", @"claude-test", @"claude-undo", @"install-macos"]) {
             NSURL *script = [NSBundle.mainBundle URLForResource:name withExtension:@"command"];
             if (!script || ![NSFileManager.defaultManager isExecutableFileAtPath:script.path]) exit(2);
         }

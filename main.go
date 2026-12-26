@@ -145,7 +145,7 @@ func location() (string, string, error) {
 func showCode(code, method string, groupID int) {
 	u := pairingURL(method, code, groupID)
 	fmt.Fprintln(os.Stderr, pairingHelp(method))
-	if group, ok := groupForID(groupID); ok {
+	if group, ok := pairingGroup(groupID); ok {
 		fmt.Fprintln(os.Stderr, "本次设备密钥使用"+group.label+"。")
 	} else {
 		fmt.Fprintln(os.Stderr, "正在继续旧版本发起的配对，本次将使用特惠010。")
@@ -198,7 +198,11 @@ func main() {
 var errSkipDesktop = errors.New("desktop restart skipped")
 
 func isGUIAction(action string) bool {
-	return action == "gui-connect" || action == "gui-test" || action == "gui-undo"
+	switch action {
+	case "gui-connect", "gui-test", "gui-undo", "gui-claude-connect", "gui-claude-test", "gui-claude-undo":
+		return true
+	}
+	return false
 }
 
 func run() error {
@@ -220,6 +224,15 @@ func run() error {
 			fmt.Fprintln(os.Stderr, message)
 		})
 		return err
+	}
+	if action == "claude-credential" {
+		if len(os.Args) != 3 {
+			return errors.New("仅用于 Claude Code 凭据助手")
+		}
+		return claudeCredential(os.Args[2])
+	}
+	if isClaudeAction(action) {
+		return runClaude(action, os.Args[2:])
 	}
 	if isGUIAction(action) || action == "prepare-desktop" {
 		if len(os.Args) != 2 {
@@ -430,58 +443,19 @@ func setupGateway(ctx context.Context, action, config, state string, options set
 		return e
 	}
 	if action == "connect" {
-		method, chooseErr := authChoice(in, options.auth, saved, options.interactive)
-		if chooseErr != nil {
-			return chooseErr
-		}
-		var groupID int
-		if method != "key" {
-			groupID, e = resolveDeviceGroup(saved, options.group, func() (int, error) {
+		key, models, e = obtainKey(ctx, "Codex", options, in, relay, v, saved, func() (int, error) {
+			return resolveDeviceGroup(saved, options.group, func() (int, error) {
 				return selectDeviceGroup(in, options.interactive && !options.yes)
 			})
-			if e != nil {
-				return e
-			}
-		}
-		switch {
-		case saved.Key != "" && saved.Device == "":
-			fmt.Fprintln(os.Stderr, "已找到本机授权，继续用原密钥配置 Codex。")
-			key = saved.Key
-		case method == "key":
-			fmt.Fprintln(os.Stderr, "已有 API Key 会沿用原分组。请在 "+accountOrigin+" 的「API 密钥」核对这把密钥的分组。")
-			groupOK := confirm(in, "使用这把密钥及其现有分组？")
-			key, models, e = importKey(ctx, relay, v, groupOK, hiddenKey)
-		default:
-			showLegacy := func(code string, group int) { showCode(code, method, group) }
-			wait := func(ctx context.Context, d time.Duration) error {
-				select {
-				case <-ctx.Done():
-					return ctx.Err()
-				case <-time.After(d):
-					return nil
-				}
-			}
-			if options.deviceCode && saved.Device == "" {
-				key, e = relay.pair(ctx, v, groupID, showLegacy, wait)
-			} else {
-				fallback := func(reason error) bool {
-					fmt.Fprintln(os.Stderr, reason)
-					return options.interactive && confirm(in, "改用传统设备码授权？")
-				}
-				key, e = relay.pairWithBrowser(ctx, v, method, groupID, showLocalPage, showLegacy, fallback, wait)
-			}
-			if errors.Is(e, httpStatus(404)) {
-				return errors.New("官网暂未开放设备配对。请在 " + accountOrigin + " 登录或注册，在「API 密钥」中选择所需分组并创建密钥，或使用已有密钥。重新运行助手后选择「我已有 API Key」")
-			}
+		})
+		if e != nil {
+			return e
 		}
 	} else {
 		if saved.Key == "" || saved.Device != "" {
 			return errors.New("授权尚未完成，请再次运行接入流程")
 		}
 		key = saved.Key
-	}
-	if e != nil {
-		return fmt.Errorf("授权未完成，可重试相同入口: %w", e)
 	}
 	if models == nil {
 		fmt.Fprintln(os.Stderr, "正在检查密钥可用的模型…")
@@ -542,4 +516,56 @@ func setupGateway(ctx context.Context, action, config, state string, options set
 	}
 	fmt.Fprintf(os.Stderr, "助手直连网关的 %s 流式请求已验证，桌面端尚未验证。%s\n", selected, desktopCheck)
 	return nil
+}
+
+// obtainKey reuses a saved key or runs the selected account flow. chooseGroup
+// is only called for device pairing; an API key keeps its existing group.
+func obtainKey(ctx context.Context, product string, options setupOptions, in *bufio.Reader, relay relay, v vault, saved pairing, chooseGroup func() (int, error)) (string, []string, error) {
+	method, e := authChoice(in, options.auth, saved, options.interactive)
+	if e != nil {
+		return "", nil, e
+	}
+	var groupID int
+	if method != "key" {
+		if groupID, e = chooseGroup(); e != nil {
+			return "", nil, e
+		}
+	}
+	var key string
+	var models []string
+	switch {
+	case saved.Key != "" && saved.Device == "":
+		fmt.Fprintln(os.Stderr, "已找到本机授权，继续用原密钥配置 "+product+"。")
+		key = saved.Key
+	case method == "key":
+		fmt.Fprintln(os.Stderr, "已有 API Key 会沿用原分组。请在 "+accountOrigin+" 的「API 密钥」核对这把密钥的分组。")
+		groupOK := confirm(in, "使用这把密钥及其现有分组？")
+		key, models, e = importKey(ctx, relay, v, groupOK, hiddenKey)
+	default:
+		showLegacy := func(code string, group int) { showCode(code, method, group) }
+		wait := func(ctx context.Context, d time.Duration) error {
+			select {
+			case <-ctx.Done():
+				return ctx.Err()
+			case <-time.After(d):
+				return nil
+			}
+		}
+		if options.deviceCode && saved.Device == "" {
+			key, e = relay.pair(ctx, v, groupID, showLegacy, wait)
+		} else {
+			fallback := func(reason error) bool {
+				fmt.Fprintln(os.Stderr, reason)
+				return options.interactive && confirm(in, "改用传统设备码授权？")
+			}
+			key, e = relay.pairWithBrowser(ctx, v, method, groupID, showLocalPage, showLegacy, fallback, wait)
+		}
+		if errors.Is(e, httpStatus(404)) {
+			return "", nil, errors.New("官网暂未开放设备配对。请在 " + accountOrigin + " 登录或注册，在「API 密钥」中选择所需分组并创建密钥，或使用已有密钥。重新运行助手后选择「我已有 API Key」")
+		}
+	}
+	if e != nil {
+		return "", nil, fmt.Errorf("授权未完成，可重试相同入口: %w", e)
+	}
+	return key, models, nil
 }

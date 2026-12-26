@@ -231,8 +231,18 @@ func runDesktopAction(action string) error {
 		return err
 	}
 	switch action {
-	case "gui-test", "gui-undo":
+	case "gui-test", "gui-undo", "gui-claude-test", "gui-claude-undo":
 		return consoleCommand(source, strings.TrimPrefix(action, "gui-")).Run()
+	case "gui-claude-connect":
+		// Claude Code calls the per-user copy, so install it before configuring.
+		dest, err := installedHelperPath()
+		if err != nil {
+			return err
+		}
+		if err := installWindowsHelper(source, dest); err != nil {
+			return fmt.Errorf("安装当前用户的凭据助手失败：%w", err)
+		}
+		return consoleCommand(dest, "claude-connect").Run()
 	}
 	preflight := consoleCommand(source, "detect")
 	if action == "prepare-desktop" {

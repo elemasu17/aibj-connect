@@ -1,10 +1,10 @@
 <img src="assets/brand/icon-512.png" alt="AI比价" width="64" height="64">
 
-# AIBJ Codex Connect · ChatGPT 上手助手
+# AIBJ Connect · AI 上手助手
 
 [English](README.en.md)
 
-这个助手由 AI比价开发，帮你在 Mac 或 Windows 上装好官方 ChatGPT 桌面版，并让里面的 Codex 使用你的 AI比价账户。已经装好桌面版的电脑可以直接接入。
+这个助手由 AI比价开发，帮你在 Mac 或 Windows 上装好官方 ChatGPT 桌面版或 Claude Code，并让里面的 Codex 或 Claude Code 使用你的 AI比价账户。已经装好桌面版的电脑可以直接接入。
 
 接好后，打开 Codex，选一个文件夹，就可以说「把这些笔记整理成一份待办清单」，不用逐份上传文件。你发给 Codex 的消息和它用到的项目内容会经过 AI比价中转，使用费用从你的 AI比价账户余额中扣除。
 
@@ -12,7 +12,7 @@
 
 **Windows 版需要** 64 位 Windows 10（内部版本 19041 或更高）或 Windows 11，支持 x64 和 ARM64。按 `Win + R`，输入 `winver` 查看版本。Windows 7 无法运行助手和官方桌面版，请升级系统或换用符合要求的电脑。
 
-1. **下载并打开助手。** 在[助手下载页](https://aibj.me/codex#download)选择自己的系统。Mac 解压后打开 `AIBJ Codex Connect.app`。Windows 先解压整个文件夹，再打开 `AIBJ Codex Connect.exe`。
+1. **下载并打开助手。** 在[助手下载页](https://aibj.me/codex#download)选择自己的系统。Mac 解压后打开 `AIBJ Connect.app`。Windows 先解压整个文件夹，再打开 `AIBJ Connect.exe`。
 2. **点「安装并配置」。** 先保存正在进行的 Codex 工作。如果电脑上还没有官方桌面版，按提示安装。助手会先备份你原来的 Codex 设置。
 3. **用 AI比价账号接入。** 在浏览器里登录或注册，确认授权后回到助手。已经有 AI比价 API 密钥的用户，也可以在助手里选择用密钥接入。
 4. **重启 ChatGPT 使配置生效。** 配置完成后，助手会询问是否现在重启。请先保存工作，确认后助手会关闭并重新打开 ChatGPT，必要时会强制退出。若选择稍后重启，请自行完全退出 ChatGPT 再打开。
@@ -29,6 +29,21 @@
 首次打开遇到系统提示？查看对应的图文指引：[Mac 首次打开帮助](https://aibj.me/codex#mac-help) · [Windows 下载与打开帮助](https://aibj.me/codex#windows-help)。
 
 查看余额或兑换充值码，请点[「账户与额度」](https://z.aibj.me/redeem)。
+
+## 安装并配置 Claude Code
+
+助手窗口的「Claude Code（终端）」一栏可以在 Mac 或 Windows 上装好 Claude Code 命令行版，并让它使用你的 AI比价账户。
+
+1. **点「安装并配置」。** 助手按系统和处理器（x64 或 ARM64）自动选择安装包，优先从国内 npm 镜像 `npmmirror.com` 下载 Anthropic 发布的 Claude Code 稳定版，镜像不可用时改用 npm 官方源。下载中断后再点一次会续传。
+2. **校验后安装。** 助手先核对 npm 的签名和安装包校验值，再核对程序本身的签名（Mac 为 Anthropic 的 Apple 开发者签名，Windows 为「Anthropic, PBC」的数字签名）。程序装到 `~/.local/bin/claude`（Windows 为 `%USERPROFILE%\.local\bin\claude.exe`），并加入 PATH。已经装好最新稳定版时跳过下载。用 Homebrew、npm 或 WinGet 装过的 Claude Code 保持原样，由原工具更新。
+3. **用 AI比价账号接入。** 登录、注册或导入已有 API Key，与 Codex 相同。Claude Code 使用「正价Kiro-Claude」分组的密钥。
+4. **开始使用。** 打开新的终端窗口，进入项目文件夹，输入 `claude`。
+
+助手只改动 `~/.claude/settings.json` 中的 `apiKeyHelper` 和 `env` 里的网关、模型相关项，其他设置保持不变。密钥存在系统凭据库，Claude Code 通过助手读取，不写进设置文件。为避免在国内连接 Anthropic 的更新和统计服务器，助手会设置 `CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC`，需要更新时重新点「安装并配置」即可。
+
+「恢复配置」会还原接入前的这些设置项，并移除本机关联。接入后被你或 Claude Code 改过的项保留当前值。已安装的 Claude Code 不会被删除。
+
+命令行方式：`./install-macos.command claude-connect`，Windows 为 `.\install-windows.cmd -Action claude-connect`。也可使用 `claude-detect`、`claude-test`、`claude-undo`。
 
 ## 核对接入状态与修复
 
@@ -54,7 +69,7 @@
 
 使用 `--yes`（Windows 为 `-Yes`）或非交互式运行时，助手不会自动重启 ChatGPT。配置完成后，请手动完全退出并重新打开客户端。
 
-如果 Windows 提示「禁止运行脚本」，请保留当前设置，解压完整的助手 ZIP 后双击 `AIBJ Codex Connect.exe`，这个入口无需运行 PowerShell 脚本。[Windows 安装帮助](https://aibj.me/codex#windows-help)
+如果 Windows 提示「禁止运行脚本」，请保留当前设置，解压完整的助手 ZIP 后双击 `AIBJ Connect.exe`，这个入口无需运行 PowerShell 脚本。[Windows 安装帮助](https://aibj.me/codex#windows-help)
 
 如果双击 MSIX 无法安装，或目标电脑无法下载，可在另一台电脑下载对应的安装包和 [OpenAI 离线许可证](https://persistent.oaistatic.com/codex-app-prod/ChatGPT-License.xml)。保留原文件名，把两个文件放进解压后的助手 `media` 文件夹，再运行 `install-windows.cmd`。离线安装需要管理员确认，可能需要注销后重新登录。详见 [OpenAI Windows 部署指南](https://learn.chatgpt.com/docs/enterprise/windows-deployment#install-from-an-offline-package)。
 

@@ -69,6 +69,11 @@ func discardInstaller(part string) error {
 }
 
 func downloadInstaller(ctx context.Context, transport http.RoundTripper, link, dir string, report desktopProgress, verify func(string) error) (string, error) {
+	return downloadProduct(ctx, transport, "ChatGPT", "OpenAI", link, dir, report, verify)
+}
+
+// product names the download in progress messages and source names its server.
+func downloadProduct(ctx context.Context, transport http.RoundTripper, product, source, link, dir string, report desktopProgress, verify func(string) error) (string, error) {
 	name := filepath.Base(link)
 	path := filepath.Join(dir, name)
 	if info, err := os.Stat(dir); err != nil || !info.IsDir() {
@@ -87,11 +92,11 @@ func downloadInstaller(ctx context.Context, transport http.RoundTripper, link, d
 		Timeout:       45 * time.Minute,
 		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
 	}
-	d := installerDownload{client: client, link: link, part: cached + ".part", report: report}
+	d := installerDownload{client: client, link: link, part: cached + ".part", report: report, product: product, source: source}
 	hit := d.current(ctx, cached)
 	file := cached
 	if hit {
-		report(100, "已找到最新版 ChatGPT，正在使用本地安装包…")
+		report(100, "已找到最新版 "+product+"，正在使用本地安装包…")
 	} else {
 		if err := d.run(ctx); err != nil {
 			return "", err
@@ -122,10 +127,11 @@ func downloadInstaller(ctx context.Context, transport http.RoundTripper, link, d
 }
 
 type installerDownload struct {
-	client     *http.Client
-	link, part string
-	report     desktopProgress
-	version    installerVersion
+	client          *http.Client
+	link, part      string
+	report          desktopProgress
+	version         installerVersion
+	product, source string
 }
 
 var (
@@ -214,9 +220,9 @@ func (d *installerDownload) fetch(ctx context.Context, v installerVersion, offse
 	case http.StatusRequestedRangeNotSatisfiable:
 		return errInvalidRange
 	case http.StatusRequestTimeout, http.StatusBadGateway, http.StatusServiceUnavailable, http.StatusGatewayTimeout:
-		return fmt.Errorf("%w：OpenAI 下载服务器返回 HTTP %d", errDownloadInterrupted, res.StatusCode)
+		return fmt.Errorf("%w：%s 下载服务器返回 HTTP %d", errDownloadInterrupted, d.source, res.StatusCode)
 	default:
-		return fmt.Errorf("OpenAI 下载服务器返回 HTTP %d", res.StatusCode)
+		return fmt.Errorf("%s 下载服务器返回 HTTP %d", d.source, res.StatusCode)
 	}
 
 	out, err := os.OpenFile(d.part, flags, 0600)
@@ -251,7 +257,7 @@ func (d installerDownload) copy(ctx context.Context, out io.Writer, body io.Read
 	}
 	progress := func(n int64) {
 		if percent := int(n * 100 / total); percent != last {
-			d.report(percent, fmt.Sprintf("%s ChatGPT  %d%%  （%.1f / %.1f MB）", action, percent, float64(n)/1e6, float64(total)/1e6))
+			d.report(percent, fmt.Sprintf("%s %s  %d%%  （%.1f / %.1f MB）", action, d.product, percent, float64(n)/1e6, float64(total)/1e6))
 			last = percent
 		}
 	}

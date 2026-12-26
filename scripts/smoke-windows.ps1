@@ -4,7 +4,7 @@ $Output = (Resolve-Path -LiteralPath $Output).Path
 $temp = Join-Path ([IO.Path]::GetTempPath()) ('aibj ' + [char]0x6D4B + [char]0x8BD5 + ' ' + [guid]::NewGuid())
 [void][IO.Directory]::CreateDirectory($temp)
 try {
-    $zip = Join-Path $Output 'aibj-codex-windows.zip'
+    $zip = Join-Path $Output 'aibj-connect-windows.zip'
     $bootstrap = Join-Path $Output 'install-windows.ps1'
     if ((Get-AuthenticodeSignature -LiteralPath $bootstrap).Status -eq 'NotSigned') {
         $refused = $false
@@ -14,8 +14,8 @@ try {
     }
     & $bootstrap -Archive $zip -VerifyOnly
     Expand-Archive -LiteralPath $zip -DestinationPath $temp
-    $root = Join-Path $temp 'aibj-codex-windows'
-    $gui = Join-Path $root 'AIBJ Codex Connect.exe'
+    $root = Join-Path $temp 'aibj-connect-windows'
+    $gui = Join-Path $root 'AIBJ Connect.exe'
     # Exercise the legacy OS branch without starting a download or a helper.
     & {
         function Get-ItemProperty {
@@ -32,7 +32,7 @@ try {
         }
     }
     # Run the public scripts end to end with an argument recorder instead of the real helper.
-    $fixture = Join-Path $temp 'fixture\aibj-codex-windows'
+    $fixture = Join-Path $temp 'fixture\aibj-connect-windows'
     $bin = New-Item -ItemType Directory -Path (Join-Path $fixture 'bin') -Force
     $arch = if (($env:PROCESSOR_ARCHITEW6432 -eq 'ARM64') -or ($env:PROCESSOR_ARCHITECTURE -eq 'ARM64')) { 'arm64' } else { 'amd64' }
     $probe = Join-Path $bin.FullName "aibj-connect-$arch.exe"
@@ -86,7 +86,7 @@ public class GroupArgv {
     # The default batch entry must work without a PowerShell file.
     $batchDir = New-Item -ItemType Directory -Path (Join-Path $temp 'batch')
     Copy-Item -LiteralPath (Join-Path $root 'install-windows.cmd') -Destination $batchDir.FullName
-    Copy-Item -LiteralPath $probe -Destination (Join-Path $batchDir.FullName 'AIBJ Codex Connect.exe')
+    Copy-Item -LiteralPath $probe -Destination (Join-Path $batchDir.FullName 'AIBJ Connect.exe')
     & (Join-Path $batchDir.FullName 'install-windows.cmd')
     if ($LASTEXITCODE -ne 0) { throw 'Default batch entry did not run the native launcher.' }
 

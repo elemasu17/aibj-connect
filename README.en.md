@@ -1,10 +1,10 @@
 <img src="assets/brand/icon-512.png" alt="AIBJ" width="64" height="64">
 
-# AIBJ Codex Connect
+# AIBJ Connect
 
 [简体中文](README.md)
 
-This helper from AIBJ connects Codex in the official ChatGPT desktop app to your AIBJ account on Mac or Windows. It uses the app you already have or helps you install it.
+This helper from AIBJ connects Codex in the official ChatGPT desktop app, or Claude Code, to your AIBJ account on Mac or Windows. It uses the app you already have or helps you install it.
 
 Once connected, open Codex, choose a folder and ask it to turn your notes into a to-do list. You can work with the files in that folder without uploading them one by one. Your messages and the project content Codex uses pass through AIBJ, and usage is charged to your AIBJ balance.
 
@@ -12,7 +12,7 @@ Once connected, open Codex, choose a folder and ask it to turn your notes into a
 
 **The Windows helper requires** 64-bit Windows 10 (build 19041 or later) or Windows 11 on x64 or ARM64. Press `Win + R` and enter `winver` to check your version. Windows 7 cannot run the helper or the official desktop app. Upgrade Windows or use another supported computer.
 
-1. **Download and open the helper.** Select your system on the [download page](https://aibj.me/codex#download). On Mac, extract the ZIP and open `AIBJ Codex Connect.app`. On Windows, extract the entire archive and open `AIBJ Codex Connect.exe`.
+1. **Download and open the helper.** Select your system on the [download page](https://aibj.me/codex#download). On Mac, extract the ZIP and open `AIBJ Connect.app`. On Windows, extract the entire archive and open `AIBJ Connect.exe`.
 2. **Start setup.** Save any work you have open in Codex, then select “安装并配置” (Install and configure). Follow the prompts to install the official desktop app if needed. The helper backs up your existing Codex settings before changing them.
 3. **Connect your AIBJ account.** Sign in or register in your browser, approve the connection and return to the helper. You can also choose to use an existing AIBJ API key.
 4. **Restart ChatGPT to apply the settings.** The helper asks whether to restart now. Save your work first. If you confirm, the helper closes ChatGPT, force-quitting it if necessary, and reopens it. If you choose to restart later, quit ChatGPT completely and reopen it yourself.
@@ -29,6 +29,21 @@ If the download fails, choose [x64 (Intel or AMD)](https://persistent.oaistatic.
 If your computer shows a warning when you first open the helper, follow the guide for your system. [Mac first-open guide](https://aibj.me/codex#mac-help) · [Windows download and setup help](https://aibj.me/codex#windows-help)
 
 To check your balance or redeem a code, select [“账户与额度” (Account and credits)](https://z.aibj.me/redeem).
+
+## Set up Claude Code
+
+The "Claude Code（终端）" row in the helper window installs the Claude Code command-line tool on Mac or Windows and connects it to your AIBJ account.
+
+1. **Click 安装并配置.** The helper picks the package for your system and processor (x64 or ARM64). It downloads Anthropic's stable Claude Code release from the `npmmirror.com` npm mirror in mainland China, and falls back to the official npm registry. Click again to resume an interrupted download.
+2. **Verification and installation.** The helper checks npm's registry signature and the package digest, then the program's own signature (Anthropic's Apple Developer ID on Mac, "Anthropic, PBC" Authenticode on Windows). It installs to `~/.local/bin/claude` (`%USERPROFILE%\.local\bin\claude.exe` on Windows) and adds that folder to PATH. If the current stable version is already installed, nothing is downloaded. A copy installed with Homebrew, npm or WinGet is left alone and keeps updating through that tool.
+3. **Connect your AIBJ account.** Sign in, register or import an API key, as for Codex. Claude Code uses a key in the 正价Kiro-Claude group.
+4. **Start.** Open a new terminal window, go to a project folder and run `claude`.
+
+The helper only changes `apiKeyHelper` and the gateway and model entries in `env` in `~/.claude/settings.json`. Other settings stay as they are. The key stays in the system credential store; Claude Code reads it through the helper, so it is never written to the settings file. Because Anthropic's update and telemetry servers are often unreachable from mainland China, the helper sets `CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC`. To update, click 安装并配置 again.
+
+恢复配置 restores those entries to their values before setup and removes the local association. Entries that you or Claude Code changed afterwards keep their current value. The installed Claude Code stays.
+
+From the command line, run `./install-macos.command claude-connect`, or `.\install-windows.cmd -Action claude-connect` on Windows. `claude-detect`, `claude-test` and `claude-undo` are also available.
 
 ## Check the connection settings and repair them
 
@@ -54,7 +69,7 @@ Save your open Codex work, then select your system on the [download page](https:
 
 When you use `--yes` (`-Yes` on Windows) or run setup noninteractively, the helper skips the automatic restart. Quit ChatGPT completely and reopen it to apply the settings.
 
-If Windows says script execution is disabled, keep the current setting, extract the entire ZIP and double-click `AIBJ Codex Connect.exe`. This entry works without running a PowerShell script. [Windows setup help](https://aibj.me/codex#windows-help)
+If Windows says script execution is disabled, keep the current setting, extract the entire ZIP and double-click `AIBJ Connect.exe`. This entry works without running a PowerShell script. [Windows setup help](https://aibj.me/codex#windows-help)
 
 If double-clicking the MSIX fails or your PC cannot download it, download the matching package and [OpenAI offline license](https://persistent.oaistatic.com/codex-app-prod/ChatGPT-License.xml) on another computer. Keep both filenames unchanged, place the files in the extracted helper's `media` folder and run `install-windows.cmd`. Offline installation requires administrator approval. You may need to sign out and back in. See [OpenAI's Windows deployment guide](https://learn.chatgpt.com/docs/enterprise/windows-deployment#install-from-an-offline-package).
 

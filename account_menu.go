@@ -125,6 +125,14 @@ func groupForID(id int) (deviceGroup, bool) {
 	return deviceGroup{}, false
 }
 
+// pairingGroup also accepts the Claude Code group, which is not offered for Codex.
+func pairingGroup(id int) (deviceGroup, bool) {
+	if id == claudeGroupID {
+		return deviceGroup{claudeGroupID, "claude", claudeGroupLabel}, true
+	}
+	return groupForID(id)
+}
+
 func groupArgument(slug string) (int, error) {
 	if slug == "" {
 		return 0, nil

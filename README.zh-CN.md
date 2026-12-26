@@ -1,3 +1,3 @@
-# AIBJ Codex Connect
+# AIBJ Connect
 
 [简体中文](README.md) · [English](README.en.md)

@@ -28,7 +28,7 @@ sign_windows_file() {
   jsign "${args[@]}" "$1"
 }
 for platform in darwin windows; do
-  pkg="$stage/aibj-codex-$platform"
+  pkg="$stage/aibj-connect-$platform"
   mkdir -p "$pkg/bin" "$pkg/media" "$pkg/assets/brand"
   cp assets/brand/icon-512.png "$pkg/assets/brand/"
   cp README.md LICENSE SECURITY.md CONTRIBUTING.md "$pkg/"
@@ -45,13 +45,13 @@ for platform in darwin windows; do
   (cd "$pkg" && /usr/bin/shasum -a 256 bin/* > SHA256SUMS)
   if [[ "$platform" == darwin ]]; then
     install -m 755 install-macos.command "$pkg/"
-    app="$pkg/AIBJ Codex Connect.app"
+    app="$pkg/AIBJ Connect.app"
     resources="$app/Contents/Resources"
     mkdir -p "$app/Contents/MacOS" "$resources"
     cp scripts/macos/Info.plist "$app/Contents/"
     /bin/bash scripts/macos/build-icon.sh "$resources/AIBJConnect.icns"
     cp -R "$pkg/bin" "$pkg/media" "$pkg/SHA256SUMS" "$pkg/install-macos.command" "$resources/"
-    for action in connect test undo; do install -m 755 scripts/macos/action.command "$resources/$action.command"; done
+    for action in connect test undo claude-connect claude-test claude-undo; do install -m 755 scripts/macos/action.command "$resources/$action.command"; done
     xcrun clang -fobjc-arc -O2 -arch x86_64 -arch arm64 -mmacosx-version-min=11.0 -framework Cocoa scripts/macos/main.m -o "$app/Contents/MacOS/AIBJConnect"
     /usr/bin/codesign --force --sign - --timestamp=none "$app"
     /usr/bin/codesign --verify --strict "$app"
@@ -66,17 +66,17 @@ for platform in darwin windows; do
     cp go.mod go.sum scripts/windows/*.go "$launcher/"
     go -C scripts/windows/icons build -mod=readonly -trimpath -o "$stage/windows-icons" .
     "$stage/windows-icons" generate assets/brand "$launcher/icon_windows_386.syso"
-    CGO_ENABLED=0 GOOS=windows GOARCH=386 go -C "$launcher" build -mod=readonly -buildvcs=false -trimpath -ldflags="$flags" -o "$pkg/AIBJ Codex Connect.exe" .
-    "$stage/windows-icons" verify assets/brand "$pkg/AIBJ Codex Connect.exe"
-    sign_windows_file "$pkg/AIBJ Codex Connect.exe"
+    CGO_ENABLED=0 GOOS=windows GOARCH=386 go -C "$launcher" build -mod=readonly -buildvcs=false -trimpath -ldflags="$flags" -o "$pkg/AIBJ Connect.exe" .
+    "$stage/windows-icons" verify assets/brand "$pkg/AIBJ Connect.exe"
+    sign_windows_file "$pkg/AIBJ Connect.exe"
   fi
-  archive="aibj-codex-$platform.zip"
-  (cd "$stage" && find "aibj-codex-$platform" -exec touch -t 202601010000 {} + &&
-    find "aibj-codex-$platform" -print | sort | /usr/bin/zip -Xq "$archive" -@)
+  archive="aibj-connect-$platform.zip"
+  (cd "$stage" && find "aibj-connect-$platform" -exec touch -t 202601010000 {} + &&
+    find "aibj-connect-$platform" -print | sort | /usr/bin/zip -Xq "$archive" -@)
 done
 release_tag="${AIBJ_RELEASE_TAG:-$(git describe --tags --exact-match HEAD 2>/dev/null || true)}"
 bash scripts/render-bootstraps.sh "${release_tag:---local}" "$stage" "$stage"
 sign_windows_file "$stage/install-windows.ps1"
-(cd "$stage" && /usr/bin/shasum -a 256 aibj-codex-{darwin,windows}.zip install-macos.sh install-windows.ps1 > SHA256SUMS)
-mv "$stage"/aibj-codex-{darwin,windows}.zip "$stage"/install-{macos.sh,windows.ps1} "$stage/SHA256SUMS" "$out/"
+(cd "$stage" && /usr/bin/shasum -a 256 aibj-connect-{darwin,windows}.zip install-macos.sh install-windows.ps1 > SHA256SUMS)
+mv "$stage"/aibj-connect-{darwin,windows}.zip "$stage"/install-{macos.sh,windows.ps1} "$stage/SHA256SUMS" "$out/"
 echo "$out"

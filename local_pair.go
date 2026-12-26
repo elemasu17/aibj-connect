@@ -27,7 +27,7 @@ func (r relay) pairWithBrowser(ctx context.Context, v vault, method string, grou
 		return "", err
 	}
 	if p.Key == "" && p.Device == "" {
-		if _, ok := groupForID(group); !ok {
+		if _, ok := pairingGroup(group); !ok {
 			return "", errors.New("请选择有效的设备分组")
 		}
 		p, err = r.localAuthorization(ctx, method, group, openLocal)
