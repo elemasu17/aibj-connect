@@ -1,6 +1,6 @@
 [CmdletBinding()]
 param(
-    [ValidateSet('connect', 'detect', 'test', 'undo')] [string]$Action = 'connect',
+    [ValidateSet('connect', 'detect', 'test', 'undo', 'claude-connect', 'claude-detect', 'claude-test', 'claude-undo')] [string]$Action = 'connect',
     [ValidateSet('key', 'device')] [string]$Auth,
     [ValidateSet('stable020','stable015','discount010')] [string]$Group,
     [string]$Model,
@@ -47,7 +47,7 @@ try {
     if ($DeviceCode) { $parameters.DeviceCode = $true }
     if ($Reconfigure) { $parameters.Reconfigure = $true }
     $global:LASTEXITCODE = 0
-    & (Join-Path $temp 'aibj-codex-windows\install-windows.ps1') @parameters
+    & (Join-Path $temp 'aibj-connect-windows\install-windows.ps1') @parameters
     $exitCode = $LASTEXITCODE
 } finally {
     Remove-Item -LiteralPath $temp -Recurse -Force

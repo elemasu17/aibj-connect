@@ -1,4 +1,4 @@
-module aibj.cc/tools/codex-connect
+module aibj.cc/tools/aibj-connect
 
 go 1.23
 

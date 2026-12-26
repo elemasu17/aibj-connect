@@ -50,7 +50,7 @@ func run(action, dir, path string) error {
 	case "generate":
 		var resources winres.ResourceSet
 		resources.SetManifest(winres.AppManifest{
-			Description:    "AIBJ Codex Connect",
+			Description:    "AIBJ Connect",
 			ExecutionLevel: winres.AsInvoker,
 		})
 		if err := resources.SetIcon(group, icon); err != nil {

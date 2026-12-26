@@ -147,7 +147,7 @@ func (r relay) pair(ctx context.Context, v vault, group int, show func(string, i
 		return p.Key, nil
 	}
 	if p.Device == "" {
-		if _, ok := groupForID(group); !ok {
+		if _, ok := pairingGroup(group); !ok {
 			return "", errors.New("请选择有效的设备分组")
 		}
 		var s struct {

@@ -21,6 +21,9 @@ import (
 
 const accountButtonID = 4
 
+// Claude Code buttons use IDs 5 to 7, after the Codex row and the account button.
+const claudeButtonID = 5
+
 var (
 	user32         = windows.NewLazySystemDLL("user32.dll")
 	kernel32       = windows.NewLazySystemDLL("kernel32.dll")
@@ -39,6 +42,7 @@ var (
 		return windows.ShellExecute(0, wide("open"), wide(url), nil, nil, windows.SW_SHOWNORMAL)
 	}
 	buttonActions = [...]string{"gui-connect", "gui-test", "gui-undo"}
+	claudeActions = [...]string{"gui-claude-connect", "gui-claude-test", "gui-claude-undo"}
 )
 
 // These structures follow the Win32 WNDCLASSW and MSG layouts on both architectures.
@@ -68,7 +72,7 @@ func brandIcon(widthMetric, heightMetric uintptr) uintptr {
 	return icon
 }
 func message(window uintptr, text string) {
-	user32.NewProc("MessageBoxW").Call(window, ptr(wide(text)), ptr(wide("AIBJ Codex Connect")), 0x10)
+	user32.NewProc("MessageBoxW").Call(window, ptr(wide(text)), ptr(wide("AIBJ Connect")), 0x10)
 }
 func control(parent uintptr, class, title string, style, x, y, w, h, id uintptr) uintptr {
 	handle, _, _ := createWindow.Call(0, ptr(wide(class)), ptr(wide(title)), 0x50000000|style,
@@ -78,7 +82,7 @@ func control(parent uintptr, class, title string, style, x, y, w, h, id uintptr)
 }
 func run(action string, open func(string, string) error) error {
 	switch action {
-	case "gui-connect", "gui-test", "gui-undo":
+	case "gui-connect", "gui-test", "gui-undo", "gui-claude-connect", "gui-claude-test", "gui-claude-undo":
 	default:
 		return errors.New("未知操作。")
 	}
@@ -175,8 +179,14 @@ func windowProc(hwnd uintptr, event uint32, w, l uintptr) uintptr {
 			user32.NewProc("SetWindowTextW").Call(status, ptr(wide(result)))
 			return 0
 		}
+		action := ""
 		if id >= 1 && id <= len(buttonActions) {
-			if err := run(buttonActions[id-1], openHelper); err != nil {
+			action = buttonActions[id-1]
+		} else if id >= claudeButtonID && id < claudeButtonID+len(claudeActions) {
+			action = claudeActions[id-claudeButtonID]
+		}
+		if action != "" {
+			if err := run(action, openHelper); err != nil {
 				message(hwnd, err.Error())
 			} else {
 				user32.NewProc("SetWindowTextW").Call(status, ptr(wide("终端已打开，请在终端中完成操作。")))
@@ -213,8 +223,8 @@ func main() {
 	if registered == 0 {
 		os.Exit(1)
 	}
-	hwnd, _, _ := createWindow.Call(0, ptr(class.ClassName), ptr(wide("AIBJ Codex Connect")), 0xcA0000,
-		0x80000000, 0x80000000, 505, 243, 0, 0, instance, 0)
+	hwnd, _, _ := createWindow.Call(0, ptr(class.ClassName), ptr(wide("AIBJ Connect")), 0xcA0000,
+		0x80000000, 0x80000000, 505, 323, 0, 0, instance, 0)
 	if hwnd == 0 {
 		os.Exit(1)
 	}
@@ -222,24 +232,27 @@ func main() {
 	const iconSmall, iconBig = 0, 1
 	sendMessage.Call(hwnd, wmSetIcon, iconSmall, smallIcon)
 	sendMessage.Call(hwnd, wmSetIcon, iconBig, largeIcon)
-	control(hwnd, "STATIC", "Codex 桌面接入", 0, 24, 16, 280, 22, 0)
+	control(hwnd, "STATIC", "AIBJ Connect", 0, 24, 16, 280, 22, 0)
 	endpoint := control(hwnd, "STATIC", "网关   z.aibj.me", 0, 24, 45, 280, 22, 0)
 	account := control(hwnd, "BUTTON", "账户与额度", 0x10000, 326, 24, 140, 36, accountButtonID)
 	if account == 0 {
 		os.Exit(1)
 	}
+	control(hwnd, "STATIC", "Codex（ChatGPT 桌面版）", 0, 24, 76, 300, 20, 0)
+	control(hwnd, "STATIC", "Claude Code（终端）", 0, 24, 148, 300, 20, 0)
 	for i, label := range []string{"安装并配置", "测试连接", "恢复配置"} {
-		button := control(hwnd, "BUTTON", label, 0x10000, 24+uintptr(i*151), 80, 140, 36, uintptr(i+1))
-		if button == 0 {
+		button := control(hwnd, "BUTTON", label, 0x10000, 24+uintptr(i*151), 98, 140, 36, uintptr(i+1))
+		claude := control(hwnd, "BUTTON", label, 0x10000, 24+uintptr(i*151), 170, 140, 36, uintptr(claudeButtonID+i))
+		if button == 0 || claude == 0 {
 			os.Exit(1)
 		}
 		if i == 0 {
 			setupButton = button
 		}
 	}
-	status = control(hwnd, "STATIC", "未安装 ChatGPT 时，助手会从 OpenAI 下载安装包。", 0, 24, 133, 445, 38, 0)
+	status = control(hwnd, "STATIC", "未安装 ChatGPT 时，助手会从 OpenAI 下载安装包。Claude Code 从国内镜像下载。", 0, 24, 220, 445, 38, 0)
 	windows.NewLazySystemDLL("comctl32.dll").NewProc("InitCommonControls").Call()
-	progressBar = control(hwnd, "msctls_progress32", "", 1, 24, 172, 442, 12, 0)
+	progressBar = control(hwnd, "msctls_progress32", "", 1, 24, 260, 442, 12, 0)
 	user32.NewProc("ShowWindow").Call(progressBar, 0)
 	user32.NewProc("ShowWindow").Call(hwnd, 1)
 	user32.NewProc("UpdateWindow").Call(hwnd)
@@ -254,7 +267,7 @@ func main() {
 		}
 		gotSmall, _, _ := sendMessage.Call(hwnd, wmGetIcon, iconSmall, 0)
 		gotLarge, _, _ := sendMessage.Call(hwnd, wmGetIcon, iconBig, 0)
-		for _, action := range buttonActions {
+		for _, action := range append(buttonActions[:], claudeActions[:]...) {
 			called := false
 			verify := func(path, verb string) error {
 				called = true

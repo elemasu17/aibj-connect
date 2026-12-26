@@ -34,7 +34,7 @@ func lockInstaller(name string) (string, func(), error) {
 		return "", nil, err
 	}
 	if !ok {
-		return "", nil, errors.New("另一个助手正在处理 ChatGPT 安装包，请稍后再试")
+		return "", nil, errors.New("另一个助手正在处理同一个安装包，请稍后再试")
 	}
 	return path, func() { lock.Unlock() }, nil
 }
@@ -65,7 +65,7 @@ func (d installerDownload) current(ctx context.Context, cached string) bool {
 	if err != nil || !info.Mode().IsRegular() || info.Size() != v.Total {
 		return false
 	}
-	d.report(0, "正在核对本地 ChatGPT 安装包是否为最新版…")
+	d.report(0, "正在核对本地 "+d.product+" 安装包是否为最新版…")
 	ctx, cancel := context.WithTimeout(ctx, 20*time.Second)
 	defer cancel()
 	req, err := http.NewRequestWithContext(ctx, http.MethodHead, d.link, nil)
@@ -114,11 +114,15 @@ func offerInstallerCleanup(ctx context.Context, dir string) error {
 // Each install uses a private hard link. Only delete the cache entry if it
 // still points to that exact file after the user has explicitly agreed.
 func cleanupInstaller(ctx context.Context, staged string, ask func(string, time.Duration) bool) error {
+	return cleanupProduct(ctx, "ChatGPT", staged, ask)
+}
+
+func cleanupProduct(ctx context.Context, product, staged string, ask func(string, time.Duration) bool) error {
 	info, err := os.Lstat(staged)
 	if err != nil || !info.Mode().IsRegular() || ctx.Err() != nil {
 		return nil
 	}
-	question := fmt.Sprintf("ChatGPT 已安装。是否清理下载的安装包（%.1f MB）？\n\n保留后，下次安装同一版本时可直接使用。%d 秒内未确认将保留安装包。", float64(info.Size())/1e6, int(cleanupWait.Seconds()))
+	question := fmt.Sprintf("%s 已安装。是否清理下载的安装包（%.1f MB）？\n\n保留后，下次安装同一版本时可直接使用。%d 秒内未确认将保留安装包。", product, float64(info.Size())/1e6, int(cleanupWait.Seconds()))
 	if !ask(question, cleanupWait) || ctx.Err() != nil {
 		return nil
 	}

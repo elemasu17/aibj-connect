@@ -2,7 +2,7 @@
 setlocal
 if not "%~1"=="" goto script
 if exist "%~dp0media\ChatGPT-*.msix" goto script
-"%~dp0AIBJ Codex Connect.exe"
+"%~dp0AIBJ Connect.exe"
 exit /b %ERRORLEVEL%
 
 :script

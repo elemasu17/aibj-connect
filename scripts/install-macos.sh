@@ -19,4 +19,4 @@ actual="$(/usr/bin/shasum -a 256 "$temp/package.zip" | /usr/bin/awk '{print $1}'
 [[ "$actual" == "$expected" ]] || { echo 'ZIP SHA-256 mismatch.' >&2; exit 1; }
 if [[ "${1:-}" == '--verify-only' ]]; then echo 'ZIP SHA-256 verified.'; exit 0; fi
 /usr/bin/ditto -x -k "$temp/package.zip" "$temp"
-/bin/bash "$temp/aibj-codex-darwin/install-macos.command" "$@"
+/bin/bash "$temp/aibj-connect-darwin/install-macos.command" "$@"

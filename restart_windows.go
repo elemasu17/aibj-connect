@@ -14,7 +14,7 @@ import (
 
 func askDesktopRestart(question string) (bool, error) {
 	const idYes = 6
-	answer, err := windows.MessageBox(0, windows.StringToUTF16Ptr(question), windows.StringToUTF16Ptr("AIBJ Codex Connect"),
+	answer, err := windows.MessageBox(0, windows.StringToUTF16Ptr(question), windows.StringToUTF16Ptr("AIBJ Connect"),
 		windows.MB_YESNO|windows.MB_DEFBUTTON2|windows.MB_ICONWARNING|windows.MB_SETFOREGROUND)
 	return answer == idYes, err
 }

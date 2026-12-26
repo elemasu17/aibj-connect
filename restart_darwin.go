@@ -15,7 +15,7 @@ import (
 func askDesktopRestart(question string) (bool, error) {
 	const dialog = `on run argv
 		try
-			display dialog (item 1 of argv) with title "AIBJ Codex Connect" buttons {"稍后重启", "现在重启"} default button "稍后重启" cancel button "稍后重启" with icon caution
+			display dialog (item 1 of argv) with title "AIBJ Connect" buttons {"稍后重启", "现在重启"} default button "稍后重启" cancel button "稍后重启" with icon caution
 			return "restart"
 		on error number -128
 			return "later"

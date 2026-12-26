@@ -18,7 +18,7 @@ function Assert-Publisher([string]$Path) {
 }
 
 $bootstrap = Join-Path $Output 'install-windows.ps1'
-$archive = Join-Path $Output 'aibj-codex-windows.zip'
+$archive = Join-Path $Output 'aibj-connect-windows.zip'
 Assert-Publisher $bootstrap
 # The signed bootstrap pins the full ZIP, including the batch wrapper and checksum manifest.
 $receipt = & $bootstrap -Archive $archive -VerifyOnly
@@ -26,8 +26,8 @@ if (($receipt -join ' ') -cne 'ZIP SHA-256 verified.') { throw 'Signed bootstrap
 $temp = Join-Path ([IO.Path]::GetTempPath()) ([guid]::NewGuid().ToString('N'))
 try {
     Expand-Archive -LiteralPath $archive -DestinationPath $temp
-    $root = Join-Path $temp 'aibj-codex-windows'
-    foreach ($name in 'AIBJ Codex Connect.exe','install-windows.ps1','bin/aibj-connect-amd64.exe','bin/aibj-connect-arm64.exe') {
+    $root = Join-Path $temp 'aibj-connect-windows'
+    foreach ($name in 'AIBJ Connect.exe','install-windows.ps1','bin/aibj-connect-amd64.exe','bin/aibj-connect-arm64.exe') {
         Assert-Publisher (Join-Path $root $name)
     }
     Write-Output 'Verified the Windows ZIP, publisher certificate and timestamps for all three EXEs and both PowerShell scripts.'

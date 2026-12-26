@@ -18,6 +18,6 @@ Publish only the checked bytes of that version and use their final hashes in the
 
 ### Site downloads
 
-The site's R2 download path is `https://aibj.me/downloads/codex/<tag>/<filename>`. Each generated bootstrap downloads its own platform's versioned ZIP and verifies its SHA-256. Untagged development builds accept a local ZIP with `--archive` on macOS or `-Archive` on Windows.
+The site's R2 download path is `https://aibj.me/downloads/connect/<tag>/<filename>`. Each generated bootstrap downloads its own platform's versioned ZIP and verifies its SHA-256. Untagged development builds accept a local ZIP with `--archive` on macOS or `-Archive` on Windows.
 
 For the v0.1.5 migration, first compare the two archived ZIPs' hashes with the published v0.1.5 manifest. Render site-specific bootstraps into a separate directory using `bash scripts/render-bootstraps.sh v0.1.5 <verified-zip-directory> <new-output-directory>`. The original v0.1.5 release bootstraps still identify the GitHub archives. Record the site bootstraps' own final hashes alongside the original ZIP hashes and verify all four versioned site downloads before enabling their links.

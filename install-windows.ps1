@@ -1,6 +1,6 @@
 [CmdletBinding()]
 param(
-    [ValidateSet('connect','detect','test','undo','provision-media')] [string]$Action = 'connect',
+    [ValidateSet('connect','detect','test','undo','provision-media','claude-connect','claude-detect','claude-test','claude-undo')] [string]$Action = 'connect',
     [string]$Model,
     [ValidateSet('key','device')] [string]$Auth,
     [ValidateSet('stable020','stable015','discount010')] [string]$Group,
@@ -106,6 +106,34 @@ $lines = @(Get-Content -LiteralPath (Join-Path $PSScriptRoot SHA256SUMS) | Where
 if ($lines.Count -ne 1 -or (Get-FileHash -Algorithm SHA256 -LiteralPath $source).Hash -ine $lines[0].Substring(0,64)) {
     throw 'Helper checksum mismatch.'
 }
+function Install-Helper {
+    $dir = Split-Path -Parent $helper
+    [IO.Directory]::CreateDirectory($dir) | Out-Null
+    $stage = Join-Path $dir ([guid]::NewGuid().ToString() + '.exe')
+    Copy-Item -LiteralPath $source -Destination $stage
+    if (Test-Path -LiteralPath $helper) {
+        $backup = "$stage.previous"
+        [IO.File]::Replace($stage, $helper, $backup)
+        Remove-Item -LiteralPath $backup
+    }
+    else { [IO.File]::Move($stage, $helper) }
+}
+if ($Action -like 'claude-*') {
+    $claudeOptions = @()
+    if ($Auth) { $claudeOptions += @('-auth', $Auth) }
+    if ($Yes) { $claudeOptions += '-yes' }
+    if ($Probe) { $claudeOptions += '-probe' }
+    if ($DeviceCode) { $claudeOptions += '-device-code' }
+    if ($Reconfigure) { $claudeOptions += '-reconfigure' }
+    if ($Action -ne 'claude-connect') {
+        & $source $Action @claudeOptions
+        exit $LASTEXITCODE
+    }
+    # Claude Code calls the per-user helper copy for its credential.
+    Install-Helper
+    & $helper claude-connect @claudeOptions
+    exit $LASTEXITCODE
+}
 if ($Action -ne 'connect') {
     & $source $Action @helperOptions
     exit $LASTEXITCODE
@@ -135,16 +163,7 @@ if ($Action -eq 'connect') {
         Write-Host 'Quit and reopen ChatGPT, then check the provider and model in a new Codex chat.'
         exit 0
     }
-    $dir = Split-Path -Parent $helper
-    [IO.Directory]::CreateDirectory($dir) | Out-Null
-    $stage = Join-Path $dir ([guid]::NewGuid().ToString() + '.exe')
-    Copy-Item -LiteralPath $source -Destination $stage
-    if (Test-Path -LiteralPath $helper) {
-        $backup = "$stage.previous"
-        [IO.File]::Replace($stage, $helper, $backup)
-        Remove-Item -LiteralPath $backup
-    }
-    else { [IO.File]::Move($stage, $helper) }
+    Install-Helper
 }
 & $helper connect-wrapper @helperOptions
 if ($LASTEXITCODE -eq 10) { exit 0 }

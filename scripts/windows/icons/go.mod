@@ -1,4 +1,4 @@
-module aibj.cc/tools/codex-connect/windows-icons
+module aibj.cc/tools/aibj-connect/windows-icons
 
 go 1.23
 

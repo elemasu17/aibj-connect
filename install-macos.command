@@ -4,14 +4,27 @@ umask 077
 cd "$(dirname "$0")"
 bundle="$(pwd -P)"
 mode=connect
-case "${1:-}" in connect|detect|test|undo) mode="$1"; shift;; esac
-case "$mode" in connect|detect|test|undo) ;; *) echo "Usage: $0 [connect|detect|test|undo] [-model NAME]" >&2; exit 2;; esac
+case "${1:-}" in connect|detect|test|undo|claude-connect|claude-detect|claude-test|claude-undo) mode="$1"; shift;; esac
+case "$mode" in connect|detect|test|undo|claude-*) ;; *) echo "Usage: $0 [connect|detect|test|undo|claude-connect|claude-detect|claude-test|claude-undo]" >&2; exit 2;; esac
 [[ "$(uname -s)" == Darwin ]] || { echo 'Requires macOS.' >&2; exit 1; }
 if [[ "$(uname -m)" == arm64 ]]; then arch=arm64; else arch=amd64; fi
 source_helper="bin/aibj-connect-$arch"
 actual="$(shasum -a 256 "$source_helper" | awk '{print $1}')"
 expected="$(awk -v name="$source_helper" '$2 == name {print $1}' SHA256SUMS)"
 [[ "$actual" == "$expected" ]] || { echo 'Helper checksum mismatch.' >&2; exit 1; }
+helper="$HOME/Library/Application Support/AIBJ/CodexConnect/bin/aibj-connect"
+install_helper() {
+  mkdir -p "$(dirname "$helper")"
+  local stage
+  stage="$(mktemp "$(dirname "$helper")/.helper.XXXXXX")"
+  /usr/bin/install -m 700 "$source_helper" "$stage"
+  mv -f "$stage" "$helper"
+}
+if [[ "$mode" == claude-connect ]]; then
+  # Claude Code calls the per-user helper copy for its credential.
+  install_helper
+  exec "$helper" claude-connect "$@"
+fi
 if [[ "$mode" != connect ]]; then exec "$source_helper" "$mode" "$@"; fi
 status="$("$source_helper" detect "$@")"
 case "$status" in
@@ -97,11 +110,7 @@ if [[ "$status" == configured ]]; then
   echo '请完全退出并重新打开 ChatGPT，在新 Codex 对话中核对提供方和模型。'
   exit 0
 fi
-helper="$HOME/Library/Application Support/AIBJ/CodexConnect/bin/aibj-connect"
-mkdir -p "$(dirname "$helper")"
-stage="$(mktemp "$(dirname "$helper")/.helper.XXXXXX")"
-/usr/bin/install -m 700 "$source_helper" "$stage"
-mv -f "$stage" "$helper"
+install_helper
 AIBJ_CHATGPT_APP="$app" "$helper" connect-wrapper "$@" || {
   rc=$?
   [[ "$rc" == 10 ]] || exit "$rc"
