@@ -42,7 +42,7 @@ var (
 		return windows.ShellExecute(0, wide("open"), wide(url), nil, nil, windows.SW_SHOWNORMAL)
 	}
 	buttonActions = [...]string{"gui-connect", "gui-test", "gui-undo"}
-	claudeActions = [...]string{"gui-claude-connect", "gui-claude-test", "gui-claude-undo"}
+	claudeActions = [...]string{"gui-claude-desktop-connect", "gui-claude-desktop-test", "gui-claude-desktop-undo"}
 )
 
 // These structures follow the Win32 WNDCLASSW and MSG layouts on both architectures.
@@ -82,7 +82,7 @@ func control(parent uintptr, class, title string, style, x, y, w, h, id uintptr)
 }
 func run(action string, open func(string, string) error) error {
 	switch action {
-	case "gui-connect", "gui-test", "gui-undo", "gui-claude-connect", "gui-claude-test", "gui-claude-undo":
+	case "gui-connect", "gui-test", "gui-undo", "gui-claude-desktop-connect", "gui-claude-desktop-test", "gui-claude-desktop-undo":
 	default:
 		return errors.New("未知操作。")
 	}
@@ -239,7 +239,7 @@ func main() {
 		os.Exit(1)
 	}
 	control(hwnd, "STATIC", "Codex（ChatGPT 桌面版）", 0, 24, 76, 300, 20, 0)
-	control(hwnd, "STATIC", "Claude Code（终端）", 0, 24, 148, 300, 20, 0)
+	control(hwnd, "STATIC", "Claude 桌面版", 0, 24, 148, 300, 20, 0)
 	for i, label := range []string{"安装并配置", "测试连接", "恢复配置"} {
 		button := control(hwnd, "BUTTON", label, 0x10000, 24+uintptr(i*151), 98, 140, 36, uintptr(i+1))
 		claude := control(hwnd, "BUTTON", label, 0x10000, 24+uintptr(i*151), 170, 140, 36, uintptr(claudeButtonID+i))
@@ -250,7 +250,7 @@ func main() {
 			setupButton = button
 		}
 	}
-	status = control(hwnd, "STATIC", "未安装 ChatGPT 时，助手会从 OpenAI 下载安装包。Claude Code 从国内镜像下载。", 0, 24, 220, 445, 38, 0)
+	status = control(hwnd, "STATIC", "未安装 ChatGPT 或 Claude 时，助手会下载官方安装包。Claude 可选国内镜像。", 0, 24, 220, 445, 38, 0)
 	windows.NewLazySystemDLL("comctl32.dll").NewProc("InitCommonControls").Call()
 	progressBar = control(hwnd, "msctls_progress32", "", 1, 24, 260, 442, 12, 0)
 	user32.NewProc("ShowWindow").Call(progressBar, 0)

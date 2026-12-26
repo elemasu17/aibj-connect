@@ -31,7 +31,7 @@
 }
 
 - (void)runAction:(NSButton *)sender {
-    NSArray *names = @[@"connect", @"test", @"undo", @"claude-connect", @"claude-test", @"claude-undo"];
+    NSArray *names = @[@"connect", @"test", @"undo", @"claude-desktop-connect", @"claude-desktop-test", @"claude-desktop-undo"];
     NSURL *file = [[NSBundle mainBundle] URLForResource:names[sender.tag] withExtension:@"command"];
     NSURL *terminal = [NSWorkspace.sharedWorkspace URLForApplicationWithBundleIdentifier:@"com.apple.Terminal"];
     if (!file || !terminal) {
@@ -63,7 +63,7 @@
     NSButton *account = [NSButton buttonWithTitle:@"账户与额度" target:self action:@selector(openAccount:)];
     account.frame = NSMakeRect(320, 223, 143, 34);
     [self.window.contentView addSubview:account];
-    NSArray *sections = @[@"Codex（ChatGPT 桌面版）", @"Claude Code（终端）"];
+    NSArray *sections = @[@"Codex（ChatGPT 桌面版）", @"Claude 桌面版"];
     NSArray *labels = @[@"安装并配置", @"测试连接", @"恢复配置"];
     for (NSInteger row = 0; row < 2; row++) {
         CGFloat top = 180 - 80 * row;
@@ -79,7 +79,7 @@
             if (row == 0 && i == 0) button.keyEquivalent = @"\r";
         }
     }
-    self.status = [NSTextField wrappingLabelWithString:@"安装、测试和恢复操作将在系统终端中进行。Claude Code 会从国内镜像下载。"];
+    self.status = [NSTextField wrappingLabelWithString:@"安装、测试和恢复操作将在系统终端中进行。Claude 可选国内镜像下载。"];
     self.status.frame = NSMakeRect(24, 10, 452, 39);
     self.status.textColor = NSColor.secondaryLabelColor;
     [self.window.contentView addSubview:self.status];
@@ -97,7 +97,7 @@
         for (NSView *sibling in self.window.contentView.subviews) {
             if (sibling != account && NSIntersectsRect(sibling.frame, account.frame)) exit(4);
         }
-        for (NSString *name in @[@"connect", @"test", @"undo", @"claude-connect", @"claude-test", @"claude-undo", @"install-macos"]) {
+        for (NSString *name in @[@"connect", @"test", @"undo", @"claude-desktop-connect", @"claude-desktop-test", @"claude-desktop-undo", @"install-macos"]) {
             NSURL *script = [NSBundle.mainBundle URLForResource:name withExtension:@"command"];
             if (!script || ![NSFileManager.defaultManager isExecutableFileAtPath:script.path]) exit(2);
         }

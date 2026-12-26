@@ -23,7 +23,7 @@ func TestWindowsRejectUnsignedMSIX(t *testing.T) {
 	// the shell handoff as a safeguard if Windows unexpectedly accepts it.
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
-	if err := verifyAndOpenMSIX(ctx, path); err == nil || !strings.Contains(err.Error(), "数字签名校验失败") {
+	if err := verifyAndOpenMSIX(ctx, path, func(p string) error { return checkMSIXIdentity(p, runtime.GOARCH) }); err == nil || !strings.Contains(err.Error(), "数字签名校验失败") {
 		t.Fatalf("unsigned MSIX: %v", err)
 	}
 }
@@ -120,7 +120,7 @@ func TestWindowsDesktopRestart(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(dir, "AppxManifest.xml"), []byte(manifest), 0600); err != nil {
 		t.Fatal(err)
 	}
-	app, err := desktopFromManifest(dir)
+	app, err := desktopFromManifest(dir, storeFamily)
 	if err != nil || app.exe != filepath.Join(dir, "app", name) || app.appID != storeFamily+"!Desktop" {
 		t.Fatalf("manifest: %+v %v", app, err)
 	}

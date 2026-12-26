@@ -37,7 +37,7 @@ func TestClaudeManifestSignature(t *testing.T) {
 		"other digest": func(m *npmManifest) {
 			m.Dist.Integrity = "sha512-" + base64.StdEncoding.EncodeToString(make([]byte, 64))
 		},
-		"unknown key": func(m *npmManifest) { m.Dist.Signatures[0].Keyid = "SHA256:other" },
+		"unknown key":  func(m *npmManifest) { m.Dist.Signatures[0].Keyid = "SHA256:other" },
 		"no signature": func(m *npmManifest) { m.Dist.Signatures = nil },
 		"bad version":  func(m *npmManifest) { m.Version = "../2.1.358" },
 	} {
@@ -381,7 +381,9 @@ func TestClaudeConnectGroupUnavailable(t *testing.T) {
 		}
 		http.Error(w, `{"code":400,"reason":"CODEX_LOCAL_INVALID"}`, http.StatusBadRequest)
 	})
-	install := func(context.Context, bool, desktopProgress) (string, error) { return filepath.Join(p.dir, "claude"), nil }
+	install := func(context.Context, bool, desktopProgress) (string, error) {
+		return filepath.Join(p.dir, "claude"), nil
+	}
 	v := &memoryVault{}
 	err := setupClaude(context.Background(), "claude-connect", p, "/helper", setupOptions{yes: true, auth: "device"}, bufio.NewReader(strings.NewReader("")), r, v, install)
 	if err == nil || !strings.Contains(err.Error(), "我已有 API Key") || len(*added) != 1 {
