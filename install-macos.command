@@ -4,8 +4,8 @@ umask 077
 cd "$(dirname "$0")"
 bundle="$(pwd -P)"
 mode=connect
-case "${1:-}" in connect|detect|test|undo|claude-connect|claude-detect|claude-test|claude-undo) mode="$1"; shift;; esac
-case "$mode" in connect|detect|test|undo|claude-*) ;; *) echo "Usage: $0 [connect|detect|test|undo|claude-connect|claude-detect|claude-test|claude-undo]" >&2; exit 2;; esac
+case "${1:-}" in connect|detect|test|undo|claude-*) mode="$1"; shift;; esac
+case "$mode" in connect|detect|test|undo|claude-*) ;; *) echo "Usage: $0 [connect|detect|test|undo|claude-desktop-connect|claude-desktop-detect|claude-desktop-test|claude-desktop-undo]" >&2; exit 2;; esac
 [[ "$(uname -s)" == Darwin ]] || { echo 'Requires macOS.' >&2; exit 1; }
 if [[ "$(uname -m)" == arm64 ]]; then arch=arm64; else arch=amd64; fi
 source_helper="bin/aibj-connect-$arch"
@@ -20,10 +20,10 @@ install_helper() {
   /usr/bin/install -m 700 "$source_helper" "$stage"
   mv -f "$stage" "$helper"
 }
-if [[ "$mode" == claude-connect ]]; then
-  # Claude Code calls the per-user helper copy for its credential.
+if [[ "$mode" == claude-connect || "$mode" == claude-desktop-connect ]]; then
+  # Claude calls the per-user helper copy for its credential.
   install_helper
-  exec "$helper" claude-connect "$@"
+  exec "$helper" "$mode" "$@"
 fi
 if [[ "$mode" != connect ]]; then exec "$source_helper" "$mode" "$@"; fi
 status="$("$source_helper" detect "$@")"

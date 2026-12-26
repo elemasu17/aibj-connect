@@ -49,7 +49,7 @@ func prepareDesktop() error {
 	if err := os.WriteFile(path+":Zone.Identifier", []byte(zone), 0600); err != nil {
 		return fmt.Errorf("无法标记安装包的下载来源：%w", err)
 	}
-	if err := verifyAndOpenMSIX(ctx, path); err != nil {
+	if err := verifyAndOpenMSIX(ctx, path, func(p string) error { return checkMSIXIdentity(p, runtime.GOARCH) }); err != nil {
 		return fmt.Errorf("无法验证或打开 ChatGPT 安装包：%w\n请检查 Windows「应用安装程序」，或按 README 中的离线安装步骤操作。\n%s", err, desktopDownload)
 	}
 	report(100, "请在 Windows 安装窗口点「安装」，装好后将自动继续。")
@@ -79,7 +79,7 @@ func prepareDesktop() error {
 	}
 }
 
-func verifyAndOpenMSIX(ctx context.Context, path string) error {
+func verifyAndOpenMSIX(ctx context.Context, path string, identity func(string) error) error {
 	name, err := windows.UTF16PtrFromString(path)
 	if err != nil {
 		return err
@@ -91,7 +91,7 @@ func verifyAndOpenMSIX(ctx context.Context, path string) error {
 	}
 	defer windows.CloseHandle(handle)
 	// Recheck the final file while replacements are locked out.
-	if err := checkMSIXIdentity(path, runtime.GOARCH); err != nil {
+	if err := identity(path); err != nil {
 		return err
 	}
 	info := windows.WinTrustFileInfo{Size: uint32(unsafe.Sizeof(windows.WinTrustFileInfo{})), FilePath: name, File: handle}

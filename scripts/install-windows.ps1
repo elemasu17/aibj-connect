@@ -1,6 +1,6 @@
 [CmdletBinding()]
 param(
-    [ValidateSet('connect', 'detect', 'test', 'undo', 'claude-connect', 'claude-detect', 'claude-test', 'claude-undo')] [string]$Action = 'connect',
+    [ValidateSet('connect', 'detect', 'test', 'undo', 'claude-connect', 'claude-detect', 'claude-test', 'claude-undo', 'claude-desktop-connect', 'claude-desktop-detect', 'claude-desktop-test', 'claude-desktop-undo')] [string]$Action = 'connect',
     [ValidateSet('key', 'device')] [string]$Auth,
     [ValidateSet('stable020','stable015','discount010')] [string]$Group,
     [string]$Model,
@@ -9,7 +9,8 @@ param(
     [switch]$DeviceCode,
     [switch]$Reconfigure,
     [string]$Archive,
-    [switch]$VerifyOnly
+    [switch]$VerifyOnly,
+    [ValidateSet('mirror','official')] [string]$DownloadSource
 )
 $ErrorActionPreference = 'Stop'
 if (!$VerifyOnly -and $Action -eq 'connect') {
@@ -46,6 +47,7 @@ try {
     if ($Probe) { $parameters.Probe = $true }
     if ($DeviceCode) { $parameters.DeviceCode = $true }
     if ($Reconfigure) { $parameters.Reconfigure = $true }
+    if ($DownloadSource) { $parameters.DownloadSource = $DownloadSource }
     $global:LASTEXITCODE = 0
     & (Join-Path $temp 'aibj-connect-windows\install-windows.ps1') @parameters
     $exitCode = $LASTEXITCODE

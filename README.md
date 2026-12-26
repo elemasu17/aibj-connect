@@ -4,7 +4,7 @@
 
 [English](README.en.md)
 
-这个助手由 AI比价开发，帮你在 Mac 或 Windows 上装好官方 ChatGPT 桌面版或 Claude Code，并让里面的 Codex 或 Claude Code 使用你的 AI比价账户。已经装好桌面版的电脑可以直接接入。
+这个助手由 AI比价开发，帮你在 Mac 或 Windows 上装好官方 ChatGPT 桌面版或 Claude 桌面版，并让里面的 Codex 或 Claude 使用你的 AI比价账户。已经装好桌面版的电脑可以直接接入。
 
 接好后，打开 Codex，选一个文件夹，就可以说「把这些笔记整理成一份待办清单」，不用逐份上传文件。你发给 Codex 的消息和它用到的项目内容会经过 AI比价中转，使用费用从你的 AI比价账户余额中扣除。
 
@@ -30,20 +30,21 @@
 
 查看余额或兑换充值码，请点[「账户与额度」](https://z.aibj.me/redeem)。
 
-## 安装并配置 Claude Code
+## 安装并配置 Claude 桌面版
 
-助手窗口的「Claude Code（终端）」一栏可以在 Mac 或 Windows 上装好 Claude Code 命令行版，并让它使用你的 AI比价账户。
+助手窗口的「Claude 桌面版」一栏可以在 Mac 或 Windows 上装好 Anthropic 官方的 Claude 桌面应用，并让它使用你的 AI比价账户。装好后像普通软件一样打开使用，不需要命令行，也不需要登录 Anthropic 账号。
 
-1. **点「安装并配置」。** 助手按系统和处理器（x64 或 ARM64）自动选择安装包，优先从国内 npm 镜像 `npmmirror.com` 下载 Anthropic 发布的 Claude Code 稳定版，镜像不可用时改用 npm 官方源。下载中断后再点一次会续传。
-2. **校验后安装。** 助手先核对 npm 的签名和安装包校验值，再核对程序本身的签名（Mac 为 Anthropic 的 Apple 开发者签名，Windows 为「Anthropic, PBC」的数字签名）。程序装到 `~/.local/bin/claude`（Windows 为 `%USERPROFILE%\.local\bin\claude.exe`），并加入 PATH。已经装好最新稳定版时跳过下载。用 Homebrew、npm 或 WinGet 装过的 Claude Code 保持原样，由原工具更新。
-3. **用 AI比价账号接入。** 登录、注册或导入已有 API Key，与 Codex 相同。Claude Code 使用「正价Kiro-Claude」分组的密钥。
-4. **开始使用。** 打开新的终端窗口，进入项目文件夹，输入 `claude`。
+1. **点「安装并配置」。** 电脑上还没有 Claude 桌面版时，助手会让你选择下载来源：
+   - **AIBJ 国内镜像**（默认）：AI比价同步的官方安装包，国内下载较快。
+   - **Claude 官网**：直接从 Anthropic 下载，需要能访问 claude.ai 的网络。
 
-助手只改动 `~/.claude/settings.json` 中的 `apiKeyHelper` 和 `env` 里的网关、模型相关项，其他设置保持不变。密钥存在系统凭据库，Claude Code 通过助手读取，不写进设置文件。为避免在国内连接 Anthropic 的更新和统计服务器，助手会设置 `CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC`，需要更新时重新点「安装并配置」即可。
+   两种来源都会核对 Anthropic 的程序签名后再安装。Windows 会弹出安装窗口，点「安装」即可，助手检测到装好后自动继续。下载中断后再点一次会续传。
+2. **用 AI比价账号接入。** 登录、注册或导入已有 API Key，与 Codex 相同。Claude 使用「正价Kiro-Claude」分组的密钥。
+3. **重启 Claude。** 助手询问是否现在重启。重启后在登录界面选择使用 AIBJ 配置，不要登录 Anthropic 账号。
 
-「恢复配置」会还原接入前的这些设置项，并移除本机关联。接入后被你或 Claude Code 改过的项保留当前值。已安装的 Claude Code 不会被删除。
+助手会在 Claude 桌面版中新增一份名为「AIBJ」的第三方配置并选用它，已有的其他配置保持不变。密钥存在系统凭据库，Claude 通过助手读取，不写进配置文件。「恢复配置」会移除这份配置，切回原来的配置，并移除本机关联。已安装的 Claude 桌面版不会被删除。
 
-命令行方式：`./install-macos.command claude-connect`，Windows 为 `.\install-windows.cmd -Action claude-connect`。也可使用 `claude-detect`、`claude-test`、`claude-undo`。
+命令行方式：`./install-macos.command claude-desktop-connect`，Windows 为 `.\install-windows.cmd -Action claude-desktop-connect`。可加 `-source official`（Windows 为 `-DownloadSource official`）指定从官网下载。也可使用 `claude-desktop-detect`、`claude-desktop-test`、`claude-desktop-undo`。
 
 ## 核对接入状态与修复
 
