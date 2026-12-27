@@ -8,7 +8,8 @@ set -euo pipefail
 [[ $# -ge 1 ]] || { echo 'Usage: mirror-claude-desktop.sh WORK_DIR [--upload]' >&2; exit 2; }
 work="$1"
 upload="${2:-}"
-bucket="${AIBJ_R2_BUCKET:-aibj-codex-local}"
+# Production CODEX_RELEASES reads this private bucket (see the chu-aibj ledger).
+bucket="${AIBJ_R2_BUCKET:-connect-aibj-cc}"
 mkdir -p "$work"
 work="$(cd "$work" && pwd)"
 platforms=(darwin/universal/dmg win32/x64/msix win32/arm64/msix)
@@ -72,9 +73,11 @@ EOF
 cat "$work/latest.json"
 [[ "$upload" == --upload ]] || { echo "Checked. Rerun with --upload to publish to R2 bucket $bucket." >&2; exit 0; }
 # wrangler stops at 300 MiB, so upload through R2's S3 API, which splits large
-# files into parts. Needs an R2 API token limited to this bucket:
-#   CLOUDFLARE_ACCOUNT_ID, AWS_ACCESS_KEY_ID, AWS_SECRET_ACCESS_KEY
-: "${CLOUDFLARE_ACCOUNT_ID:?set CLOUDFLARE_ACCOUNT_ID}" "${AWS_ACCESS_KEY_ID:?set AWS_ACCESS_KEY_ID from the R2 API token}" "${AWS_SECRET_ACCESS_KEY:?set AWS_SECRET_ACCESS_KEY from the R2 API token}"
+# files into parts. Needs CLOUDFLARE_ACCOUNT_ID and an R2 API token limited to
+# this bucket, either as AWS_ACCESS_KEY_ID/AWS_SECRET_ACCESS_KEY or as an AWS
+# CLI profile (AWS_PROFILE, optionally AWS_SHARED_CREDENTIALS_FILE).
+: "${CLOUDFLARE_ACCOUNT_ID:?set CLOUDFLARE_ACCOUNT_ID}"
+[[ -n "${AWS_ACCESS_KEY_ID:-}" || -n "${AWS_PROFILE:-}" ]] || { echo 'Set AWS_PROFILE or AWS_ACCESS_KEY_ID/AWS_SECRET_ACCESS_KEY for R2' >&2; exit 2; }
 export AWS_DEFAULT_REGION=auto AWS_REQUEST_CHECKSUM_CALCULATION=when_required AWS_RESPONSE_CHECKSUM_VALIDATION=when_required
 endpoint="https://$CLOUDFLARE_ACCOUNT_ID.r2.cloudflarestorage.com"
 put() { # key file content-type
