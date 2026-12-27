@@ -52,6 +52,10 @@ for platform in darwin windows; do
     resources="$app/Contents/Resources"
     mkdir -p "$app/Contents/MacOS" "$resources"
     cp scripts/macos/Info.plist "$app/Contents/"
+    # The window shows CFBundleShortVersionString, so tagged builds carry the tag.
+    if [[ "$release_tag" =~ ^v([0-9]+\.[0-9]+\.[0-9]+)$ ]]; then
+      /usr/libexec/PlistBuddy -c "Set :CFBundleShortVersionString ${BASH_REMATCH[1]}" "$app/Contents/Info.plist"
+    fi
     /bin/bash scripts/macos/build-icon.sh "$resources/AIBJConnect.icns"
     cp -R "$pkg/bin" "$pkg/media" "$pkg/SHA256SUMS" "$pkg/install-macos.command" "$resources/"
     for action in connect test undo claude-desktop-connect claude-desktop-test claude-desktop-undo; do install -m 755 scripts/macos/action.command "$resources/$action.command"; done
@@ -63,7 +67,7 @@ for platform in darwin windows; do
     sign_windows_file "$pkg/install-windows.ps1"
     # An x86 Win32 launcher also runs on x64 and Windows on Arm via Windows emulation.
     # Pin the manifest of the native helpers after any publisher signatures are applied.
-    flags="-s -w -H=windowsgui -X main.manifestDigest=$(hashfile "$pkg/SHA256SUMS")"
+    flags="-s -w -H=windowsgui -X main.manifestDigest=$(hashfile "$pkg/SHA256SUMS") -X main.launcherVersion=$release_tag"
     launcher="$stage/windows-launcher"
     mkdir -p "$launcher"
     cp go.mod go.sum scripts/windows/*.go "$launcher/"

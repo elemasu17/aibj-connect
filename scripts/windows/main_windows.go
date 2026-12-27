@@ -21,6 +21,9 @@ import (
 
 const accountButtonID = 4
 
+// launcherVersion is the release tag, set by build.sh; local builds leave it empty.
+var launcherVersion string
+
 // Claude Code buttons use IDs 5 to 7, after the Codex row and the account button.
 const claudeButtonID = 5
 
@@ -35,7 +38,6 @@ var (
 	systemMetric   = user32.NewProc("GetSystemMetrics")
 	instance       uintptr
 	moduleDir      string
-	font           uintptr
 	status         uintptr
 	manifestDigest string
 	launcherPath   string
@@ -74,12 +76,6 @@ func brandIcon(widthMetric, heightMetric uintptr) uintptr {
 }
 func message(window uintptr, text string) {
 	user32.NewProc("MessageBoxW").Call(window, ptr(wide(text)), ptr(wide("AIBJ Connect")), 0x10)
-}
-func control(parent uintptr, class, title string, style, x, y, w, h, id uintptr) uintptr {
-	handle, _, _ := createWindow.Call(0, ptr(wide(class)), ptr(wide(title)), 0x50000000|style,
-		x, y, w, h, parent, id, instance, 0)
-	sendMessage.Call(handle, 0x30, font, 1)
-	return handle
 }
 func run(action string, open func(string, string) error) error {
 	switch action {
@@ -176,6 +172,23 @@ func windowProc(hwnd uintptr, event uint32, w, l uintptr) uintptr {
 		default:
 		}
 		return 0
+	case 0xf: // WM_PAINT
+		paint(hwnd)
+		return 0
+	case 0x14: // WM_ERASEBKGND: WM_PAINT fills the whole client area.
+		return 1
+	case 0x138: // WM_CTLCOLORSTATIC
+		if b, ok := ctlColor(w, l); ok {
+			return b
+		}
+	case 0x2b: // WM_DRAWITEM
+		if drawButton(l) {
+			return 1
+		}
+	case 0x1a: // WM_SETTINGCHANGE: the app mode changed in Settings.
+		if l != 0 && windows.UTF16PtrToString(*(**uint16)(unsafe.Pointer(&l))) == "ImmersiveColorSet" {
+			applyTheme(hwnd)
+		}
 	case 0x111: // WM_COMMAND
 		id := int(w & 0xffff)
 		if updating {
@@ -191,8 +204,13 @@ func windowProc(hwnd uintptr, event uint32, w, l uintptr) uintptr {
 			return 0
 		}
 		if id == accountButtonID {
-			setText(accountLabel, "账户   正在刷新…")
+			refreshing = true
+			setText(accountNote, "正在刷新…")
 			refreshAccount(hwnd)
+			return 0
+		}
+		if id == usageButtonID {
+			openAccountLink(usageURL, "已在浏览器中打开使用记录，用注册邮箱登录后可查看每次请求的模型和费用。")
 			return 0
 		}
 		if id == buyButtonID {
@@ -238,19 +256,36 @@ func main() {
 	launcherPath = exe
 	instance, _, _ = kernel32.NewProc("GetModuleHandleW").Call(0)
 	cursor, _, _ := user32.NewProc("LoadCursorW").Call(0, 32512)
-	font, _, _ = gdi32.NewProc("GetStockObject").Call(17)
 	largeIcon := brandIcon(11, 12) // SM_CXICON, SM_CYICON
 	smallIcon := brandIcon(49, 50) // SM_CXSMICON, SM_CYSMICON
 	if largeIcon == 0 || smallIcon == 0 {
 		os.Exit(1)
 	}
-	class := windowClass{Proc: syscall.NewCallback(windowProc), Instance: instance, Icon: largeIcon, Cursor: cursor, Background: 16, ClassName: wide("AIBJConnectWindow")}
+	dc, _, _ := getDC.Call(0)
+	if v, _, _ := gdi32.NewProc("GetDeviceCaps").Call(dc, 88); v > 0 { // LOGPIXELSX
+		dpi = int(v)
+	}
+	releaseDC.Call(0, dc)
+	logo, _, _ = loadImage.Call(instance, 1, 1, uintptr(s(40)), uintptr(s(40)), 0)
+	const ui = "Microsoft YaHei UI"
+	fonts.text = newFont(13, 400, ui)
+	fonts.small = newFont(12, 400, ui)
+	fonts.title = newFont(20, 600, ui)
+	fonts.heading = newFont(14, 600, ui)
+	fonts.balance = newFont(26, 600, "Segoe UI")
+	fonts.mono = newFont(12, 400, "Consolas")
+	fonts.glyph = newFont(16, 400, "Segoe MDL2 Assets")
+	colors = themePalette(systemDark())
+	class := windowClass{Proc: syscall.NewCallback(windowProc), Instance: instance, Icon: largeIcon, Cursor: cursor, ClassName: wide("AIBJConnectWindow")}
 	registered, _, _ := user32.NewProc("RegisterClassW").Call(uintptr(unsafe.Pointer(&class)))
 	if registered == 0 {
 		os.Exit(1)
 	}
-	hwnd, _, _ := createWindow.Call(0, ptr(class.ClassName), ptr(wide("AIBJ Connect")), 0xcA0000,
-		0x80000000, 0x80000000, 505, 330, 0, 0, instance, 0)
+	const style = 0xca0000 | 0x2000000 // caption, system menu, minimize box, clip children
+	frame := rect{0, 0, int32(s(520)), int32(s(448))}
+	user32.NewProc("AdjustWindowRectEx").Call(uintptr(unsafe.Pointer(&frame)), style, 0, 0)
+	hwnd, _, _ := createWindow.Call(0, ptr(class.ClassName), ptr(wide("AIBJ Connect")), style,
+		0x80000000, 0x80000000, uintptr(frame.Right-frame.Left), uintptr(frame.Bottom-frame.Top), 0, 0, instance, 0)
 	if hwnd == 0 {
 		os.Exit(1)
 	}
@@ -258,40 +293,82 @@ func main() {
 	const iconSmall, iconBig = 0, 1
 	sendMessage.Call(hwnd, wmSetIcon, iconSmall, smallIcon)
 	sendMessage.Call(hwnd, wmSetIcon, iconBig, largeIcon)
-	control(hwnd, "STATIC", "AIBJ Connect", 0, 24, 10, 200, 22, 0)
-	endpoint := control(hwnd, "STATIC", "网关   z.aibj.me", 0, 250, 10, 216, 22, 0)
-	accountLabel = control(hwnd, "STATIC", account.text(), 0, 24, 36, 442, 20, 0)
-	refresh := control(hwnd, "BUTTON", "刷新余额", 0x10000, 24, 58, 140, 28, accountButtonID)
-	buy := control(hwnd, "BUTTON", "购买兑换码", 0x10000, 175, 58, 140, 28, buyButtonID)
-	redeem := control(hwnd, "BUTTON", "兑换充值", 0x10000, 326, 58, 140, 28, redeemButtonID)
-	if accountLabel == 0 || refresh == 0 || buy == 0 || redeem == 0 {
+	windows.NewLazySystemDLL("comctl32.dll").NewProc("InitCommonControls").Call()
+	card := func(p palette) uint32 { return p.card }
+	border := func(p palette) uint32 { return p.border }
+
+	// Header: brand, helper version and gateway.
+	titleWidth := measure(fonts.title, "AIBJ Connect") + s(4)
+	textLabel(hwnd, "AIBJ Connect", ssCenterImage, s(72), s(14), titleWidth, s(28), fonts.title, roleFg, roleBg)
+	versionText := launcherVersion
+	if versionText == "" {
+		versionText = "开发版"
+	}
+	vx, vw := s(72)+titleWidth+s(6), measure(fonts.mono, versionText)+s(16)
+	shapes = append(shapes, shape{vx, s(19), vw, s(19), s(9), func(p palette) uint32 { return p.pill }, func(p palette) uint32 { return p.pillLine }})
+	version := textLabel(hwnd, versionText, ssCenter|ssCenterImage, vx+s(2), s(20), vw-s(4), s(17), fonts.mono, roleAccent, rolePill)
+	textLabel(hwnd, "AI 上手助手 · 一键接好 Codex 与 Claude", ssCenterImage, s(72), s(42), s(300), s(18), fonts.small, roleMuted, roleBg)
+	const gatewayText = "网关   z.aibj.me"
+	gw := measure(fonts.mono, gatewayText) + s(34)
+	gx := s(500) - gw
+	shapes = append(shapes, shape{gx, s(18), gw, s(24), s(12), card, border},
+		shape{gx + s(11), s(26), s(8), s(8), s(4), func(p palette) uint32 { return p.ok }, func(p palette) uint32 { return p.ok }})
+	endpoint := textLabel(hwnd, gatewayText, ssCenterImage, gx+s(25), s(20), gw-s(31), s(20), fonts.mono, roleMuted, roleCard)
+
+	// Account: balance, usage records, refresh, buy and redeem.
+	shapes = append(shapes, shape{s(20), s(76), s(480), s(98), s(12), card, func(p palette) uint32 { return p.accentLine }})
+	balanceCaption = textLabel(hwnd, "账户", ssCenterImage, s(36), s(86), s(200), s(18), fonts.small, roleMuted, roleCard)
+	accountNote = textLabel(hwnd, "", ssRight|ssCenterImage|ssEllipsis, s(240), s(86), s(244), s(18), fonts.small, roleMuted, roleCard)
+	balanceValue = textLabel(hwnd, "", ssCenterImage, s(36), s(112), s(120), s(42), fonts.balance, roleAccent, roleCard)
+	usage := button(hwnd, "使用记录", iconButton, s(160), s(121), s(26), s(26), usageButtonID)
+	refresh := button(hwnd, "刷新余额", iconButton, s(190), s(121), s(26), s(26), accountButtonID)
+	glyphs[usageButtonID], glyphs[accountButtonID] = "\ue81c", "\ue72c" // History, Refresh
+	addTip(hwnd, usage, "使用记录")
+	addTip(hwnd, refresh, "刷新余额")
+	buy := button(hwnd, "购买兑换码", secondaryButton, s(266), s(118), s(106), s(34), buyButtonID)
+	redeem := button(hwnd, "兑换充值", secondaryButton, s(378), s(118), s(106), s(34), redeemButtonID)
+	if balanceValue == 0 || usage == 0 || refresh == 0 || buy == 0 || redeem == 0 {
 		os.Exit(1)
 	}
-	control(hwnd, "STATIC", "Codex（ChatGPT 桌面版）", 0, 24, 96, 300, 20, 0)
-	control(hwnd, "STATIC", "Claude 桌面版", 0, 24, 160, 300, 20, 0)
-	for i, label := range []string{"安装并配置", "测试连接", "恢复配置"} {
-		button := control(hwnd, "BUTTON", label, 0x10000, 24+uintptr(i*151), 118, 140, 34, uintptr(i+1))
-		claude := control(hwnd, "BUTTON", label, 0x10000, 24+uintptr(i*151), 182, 140, 34, uintptr(claudeButtonID+i))
-		if button == 0 || claude == 0 {
-			os.Exit(1)
+	showAccount(accountResult{view: account, ok: true})
+
+	// One card per desktop app.
+	for row, app := range [][2]string{{"Codex", "ChatGPT 桌面版"}, {"Claude", "Claude 桌面版"}} {
+		top := s(184 + 94*row)
+		shapes = append(shapes, shape{s(20), top, s(480), s(86), s(12), card, border},
+			shape{s(472), top + s(16), s(12), s(3), s(1), func(p palette) uint32 { return p.accent }, func(p palette) uint32 { return p.accent }})
+		nameWidth := measure(fonts.heading, app[0]) + s(4)
+		textLabel(hwnd, app[0], ssCenterImage, s(36), top+s(10), nameWidth, s(22), fonts.heading, roleFg, roleCard)
+		textLabel(hwnd, app[1], ssCenterImage, s(36)+nameWidth+s(8), top+s(11), s(200), s(20), fonts.small, roleMuted, roleCard)
+		ids := [...]uintptr{1, 2, 3}
+		if row == 1 {
+			ids = [...]uintptr{claudeButtonID, claudeButtonID + 1, claudeButtonID + 2}
 		}
-		if i == 0 {
-			setupButton = button
+		for i, text := range []string{"安装并配置", "测试连接", "恢复配置"} {
+			kind := secondaryButton
+			if i == 0 {
+				kind = primaryButton
+			}
+			b := button(hwnd, text, kind, s(32+152*i), top+s(42), s(150), s(34), ids[i])
+			if b == 0 {
+				os.Exit(1)
+			}
+			if row == 0 && i == 0 {
+				setupButton = b
+			}
 		}
 	}
-	status = control(hwnd, "STATIC", "未安装 ChatGPT 或 Claude 时，助手会下载官方安装包。Claude 可选 AIBJ 镜像。", 0, 24, 226, 445, 34, 0)
-	windows.NewLazySystemDLL("comctl32.dll").NewProc("InitCommonControls").Call()
-	progressBar = control(hwnd, "msctls_progress32", "", 1, 24, 264, 442, 12, 0)
+	status = textLabel(hwnd, "未安装 ChatGPT 或 Claude 时，助手会下载官方安装包。Claude 可选 AIBJ 镜像。", 0, s(24), s(372), s(472), s(40), fonts.small, roleMuted, roleBg)
+	progressBar = child(hwnd, "msctls_progress32", "", 1, s(24), s(420), s(472), s(6), 0, 0)
 	user32.NewProc("ShowWindow").Call(progressBar, 0)
+	applyTheme(hwnd)
 	user32.NewProc("ShowWindow").Call(hwnd, 1)
 	user32.NewProc("UpdateWindow").Call(hwnd)
 	if len(os.Args) == 2 && os.Args[1] == "--self-test" {
 		var opened string
 		openBrowser = func(url string) error { opened = url; return nil }
 		sendMessage.Call(redeem, 0xf5, 0, 0) // BM_CLICK
-		var label [64]uint16
-		sendMessage.Call(endpoint, 0x0d, uintptr(len(label)), uintptr(unsafe.Pointer(&label[0]))) // WM_GETTEXT
-		if opened != "https://z.aibj.me/redeem" || windows.UTF16ToString(label[:]) != "网关   z.aibj.me" {
+		if opened != "https://z.aibj.me/redeem" || windowText(endpoint) != "网关   z.aibj.me" {
 			os.Exit(4)
 		}
 		opened = ""
@@ -299,10 +376,19 @@ func main() {
 		if opened != account.BuyURL {
 			os.Exit(4)
 		}
-		showAccount(accountView{Connected: true, Email: "ab***@qq.com", HasAmount: true, Label: "钱包余额", Balance: 1.5})
-		var row [128]uint16
-		sendMessage.Call(accountLabel, 0x0d, uintptr(len(row)), uintptr(unsafe.Pointer(&row[0])))
-		if windows.UTF16ToString(row[:]) != "账户   ab***@qq.com    钱包余额 $1.50" {
+		sendMessage.Call(usage, 0xf5, 0, 0)
+		if opened != "https://z.aibj.me/usage" {
+			os.Exit(4)
+		}
+		showAccount(accountResult{view: accountView{Connected: true, Email: "ab***@qq.com", HasAmount: true, Label: "钱包余额", Balance: 1.5}, ok: true})
+		if windowText(balanceValue) != "$1.50" || windowText(balanceCaption) != "钱包余额" || windowText(accountNote) != "ab***@qq.com" {
+			os.Exit(4)
+		}
+		// The icons follow the amount and must stay left of the buy button.
+		if v, u, r, b := windowRect(balanceValue), windowRect(usage), windowRect(refresh), windowRect(buy); u.Left < v.Right || r.Left < u.Right || r.Right > b.Left {
+			os.Exit(4)
+		}
+		if windowText(version) == "" || (launcherVersion != "" && !strings.HasPrefix(windowText(version), "v")) {
 			os.Exit(4)
 		}
 		gotSmall, _, _ := sendMessage.Call(hwnd, wmGetIcon, iconSmall, 0)

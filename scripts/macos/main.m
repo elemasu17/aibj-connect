@@ -1,12 +1,93 @@
 #import <Cocoa/Cocoa.h>
 #import <dlfcn.h>
 
+// Every color follows the system appearance and is resolved while drawing.
+static NSColor *themed(uint32_t light, uint32_t dark, CGFloat alpha) {
+    return [NSColor colorWithName:nil dynamicProvider:^NSColor *(NSAppearance *appearance) {
+        BOOL isDark = [[appearance bestMatchFromAppearancesWithNames:@[NSAppearanceNameAqua, NSAppearanceNameDarkAqua]]
+            isEqualToString:NSAppearanceNameDarkAqua];
+        uint32_t c = isDark ? dark : light;
+        return [NSColor colorWithSRGBRed:((c >> 16) & 0xff) / 255.0 green:((c >> 8) & 0xff) / 255.0 blue:(c & 0xff) / 255.0 alpha:alpha];
+    }];
+}
+static NSColor *backgroundColor(void) { return themed(0xF2F5F9, 0x0A111C, 1); }
+static NSColor *gridColor(void) { return themed(0x101A29, 0x53E0EC, 0.05); }
+static NSColor *cardColor(void) { return themed(0xFFFFFF, 0x101A29, 1); }
+static NSColor *borderColor(void) { return themed(0xD9E1EB, 0x1E2C40, 1); }
+static NSColor *accentColor(void) { return themed(0x0A8494, 0x53E0EC, 1); }
+static NSColor *accentTint(CGFloat alpha) { return themed(0x0A8494, 0x53E0EC, alpha); }
+static NSColor *buttonColor(void) { return themed(0x0A8494, 0x13879A, 1); }
+
+@interface Backdrop : NSView
+@end
+@implementation Backdrop
+- (void)drawRect:(NSRect)dirty {
+    NSRect b = self.bounds;
+    [backgroundColor() setFill];
+    NSRectFill(dirty);
+    NSBezierPath *grid = [NSBezierPath bezierPath];
+    for (CGFloat x = 0.5; x < NSWidth(b); x += 24) {
+        [grid moveToPoint:NSMakePoint(x, 0)];
+        [grid lineToPoint:NSMakePoint(x, NSHeight(b))];
+    }
+    for (CGFloat y = NSHeight(b) - 0.5; y > 0; y -= 24) {
+        [grid moveToPoint:NSMakePoint(0, y)];
+        [grid lineToPoint:NSMakePoint(NSWidth(b), y)];
+    }
+    [gridColor() setStroke];
+    [grid stroke];
+    NSGradient *glow = [[NSGradient alloc] initWithStartingColor:accentTint(0.20) endingColor:accentTint(0)];
+    [glow drawInRect:NSMakeRect(NSMaxX(b) - 300, NSMaxY(b) - 240, 420, 360) relativeCenterPosition:NSZeroPoint];
+}
+- (void)viewDidChangeEffectiveAppearance { self.needsDisplay = YES; }
+@end
+
+@interface Panel : NSView
+@property CGFloat radius;
+@property(strong) NSColor *fill;
+@property(strong) NSColor *stroke;
+@end
+@implementation Panel
+- (void)drawRect:(NSRect)dirty {
+    NSBezierPath *path = [NSBezierPath bezierPathWithRoundedRect:NSInsetRect(self.bounds, 0.5, 0.5) xRadius:self.radius yRadius:self.radius];
+    [self.fill setFill];
+    [path fill];
+    if (self.stroke) {
+        [self.stroke setStroke];
+        [path stroke];
+    }
+}
+- (void)viewDidChangeEffectiveAppearance { self.needsDisplay = YES; }
+@end
+
+static Panel *panel(NSRect frame, CGFloat radius, NSColor *fill, NSColor *stroke) {
+    Panel *p = [[Panel alloc] initWithFrame:frame];
+    p.radius = radius;
+    p.fill = fill;
+    p.stroke = stroke;
+    return p;
+}
+
+static NSTextField *label(NSString *text, NSFont *font, NSColor *color, NSRect frame) {
+    NSTextField *field = [NSTextField labelWithString:text];
+    field.font = font;
+    field.textColor = color;
+    field.frame = frame;
+    field.lineBreakMode = NSLineBreakByTruncatingTail;
+    return field;
+}
+
 @interface Launcher : NSObject <NSApplicationDelegate>
 @property(strong) NSWindow *window;
 @property(strong) NSTextField *status;
 @property(copy) BOOL (^openBrowser)(NSURL *);
 @property BOOL updating;
-@property(strong) NSTextField *accountRow;
+@property BOOL refreshing;
+@property(strong) NSTextField *balanceCaption;
+@property(strong) NSTextField *balanceValue;
+@property(strong) NSTextField *accountNote;
+@property(strong) NSButton *usageButton;
+@property(strong) NSButton *refreshButton;
 @property(copy) NSString *buyURL;
 @property(copy) NSString *redeemURL;
 @end
@@ -30,6 +111,7 @@
 }
 
 static NSString *const defaultRedeemURL = @"https://z.aibj.me/redeem";
+static NSString *const usageURL = @"https://z.aibj.me/usage";
 
 static NSString *safeURL(id value) {
     if (![value isKindOfClass:NSString.class]) return defaultRedeemURL;
@@ -38,25 +120,44 @@ static NSString *safeURL(id value) {
     return (s.length <= 512 && [url.scheme isEqualToString:@"https"] && url.host.length) ? s : defaultRedeemURL;
 }
 
-+ (NSString *)accountText:(NSDictionary *)info {
-    if (![info[@"connected"] isEqual:@YES]) return @"账户   未接入，点「安装并配置」登录或注册";
-    NSString *who = [info[@"email"] isKindOfClass:NSString.class] && [info[@"email"] length] ? info[@"email"] : @"已接入";
-    if (![info[@"has_amount"] isEqual:@YES]) return [@"账户   " stringByAppendingString:who];
-    NSString *label = [info[@"label"] isKindOfClass:NSString.class] ? info[@"label"] : @"余额";
-    return [NSString stringWithFormat:@"账户   %@    %@ $%.2f", who, label, [info[@"balance"] doubleValue]];
+- (void)showAccount:(NSDictionary *)info {
+    NSString *email = [info[@"email"] isKindOfClass:NSString.class] ? info[@"email"] : @"";
+    if (![info[@"connected"] isEqual:@YES]) {
+        self.balanceCaption.stringValue = @"账户";
+        self.balanceValue.stringValue = @"未接入";
+        self.accountNote.stringValue = @"点「安装并配置」登录或注册";
+    } else if (![info[@"has_amount"] isEqual:@YES]) {
+        self.balanceCaption.stringValue = @"账户";
+        self.balanceValue.stringValue = @"已接入";
+        self.accountNote.stringValue = email;
+    } else {
+        NSString *caption = [info[@"label"] isKindOfClass:NSString.class] && [info[@"label"] length] ? info[@"label"] : @"余额";
+        self.balanceCaption.stringValue = caption;
+        self.balanceValue.stringValue = [NSString stringWithFormat:@"$%.2f", [info[@"balance"] doubleValue]];
+        self.accountNote.stringValue = email.length ? email : @"已接入";
+    }
+    // The icons follow the amount, so a longer balance pushes them right.
+    NSRect value = self.balanceValue.frame;
+    value.size.width = MIN(ceil(self.balanceValue.fittingSize.width), 168);
+    self.balanceValue.frame = value;
+    CGFloat x = NSMaxX(value) + 6, y = NSMidY(value) - 12;
+    self.usageButton.frame = NSMakeRect(x, y, 24, 24);
+    self.refreshButton.frame = NSMakeRect(x + 28, y, 24, 24);
 }
 
 // The helper reads the balance with the saved key and prints JSON without it.
 - (void)refreshAccount {
     [self runHelper:@[@"account-info"] done:^(int status, NSString *out, NSString *err) {
         NSDictionary *info = status == 0 ? [NSJSONSerialization JSONObjectWithData:[out dataUsingEncoding:NSUTF8StringEncoding] options:0 error:nil] : nil;
+        BOOL asked = self.refreshing;
+        self.refreshing = NO;
         if (![info isKindOfClass:NSDictionary.class]) {
-            if ([self.accountRow.stringValue hasSuffix:@"正在刷新…"]) self.accountRow.stringValue = @"账户   暂时无法读取，请稍后再点「刷新余额」";
+            if (asked) self.accountNote.stringValue = @"暂时无法读取，请稍后再点刷新";
             return;
         }
         self.buyURL = safeURL(info[@"buy_url"]);
         self.redeemURL = safeURL(info[@"redeem_url"]);
-        self.accountRow.stringValue = [Launcher accountText:info];
+        [self showAccount:info];
     }];
 }
 
@@ -68,15 +169,19 @@ static NSString *safeURL(id value) {
 - (void)openAccount:(NSButton *)sender {
     switch (sender.tag) {
     case 0:
-        self.accountRow.stringValue = @"账户   正在刷新…";
+        self.refreshing = YES;
+        self.accountNote.stringValue = @"正在刷新…";
         [self refreshAccount];
         break;
     case 1:
         [self openLink:self.buyURL done:@"已在浏览器中打开兑换码购买页。买到兑换码后点「兑换充值」。"];
         break;
-    default:
+    case 2:
         [self openLink:self.redeemURL done:@"已在浏览器中打开兑换页，用注册邮箱登录后输入兑换码。"];
         [self refreshAccount];
+        break;
+    default:
+        [self openLink:usageURL done:@"已在浏览器中打开使用记录，用注册邮箱登录后可查看每次请求的模型和费用。"];
     }
 }
 
@@ -197,82 +302,147 @@ static NSString *safeURL(id value) {
         }];
 }
 
+- (NSButton *)iconButton:(NSString *)symbol tip:(NSString *)tip tag:(NSInteger)tag {
+    NSImage *image = [NSImage imageWithSystemSymbolName:symbol accessibilityDescription:tip];
+    NSButton *button = [NSButton buttonWithImage:image target:self action:@selector(openAccount:)];
+    button.bordered = NO;
+    button.contentTintColor = accentColor();
+    button.imageScaling = NSImageScaleProportionallyUpOrDown;
+    button.toolTip = tip;
+    button.tag = tag;
+    return button;
+}
+
+- (NSButton *)pushButton:(NSString *)title action:(SEL)action tag:(NSInteger)tag frame:(NSRect)frame {
+    NSButton *button = [NSButton buttonWithTitle:title target:self action:action];
+    button.controlSize = NSControlSizeLarge;
+    button.tag = tag;
+    button.frame = frame;
+    return button;
+}
+
 - (void)applicationDidFinishLaunching:(NSNotification *)notification {
+    NSArray<NSString *> *args = NSProcessInfo.processInfo.arguments;
+    if ([args containsObject:@"--dark"]) NSApp.appearance = [NSAppearance appearanceNamed:NSAppearanceNameDarkAqua];
+    if ([args containsObject:@"--light"]) NSApp.appearance = [NSAppearance appearanceNamed:NSAppearanceNameAqua];
     self.openBrowser = ^BOOL(NSURL *url) { return [NSWorkspace.sharedWorkspace openURL:url]; };
     self.buyURL = defaultRedeemURL;
     self.redeemURL = defaultRedeemURL;
-    self.window = [[NSWindow alloc] initWithContentRect:NSMakeRect(0, 0, 500, 330)
-        styleMask:NSWindowStyleMaskTitled | NSWindowStyleMaskClosable | NSWindowStyleMaskMiniaturizable
+    self.window = [[NSWindow alloc] initWithContentRect:NSMakeRect(0, 0, 520, 448)
+        styleMask:NSWindowStyleMaskTitled | NSWindowStyleMaskClosable | NSWindowStyleMaskMiniaturizable | NSWindowStyleMaskFullSizeContentView
         backing:NSBackingStoreBuffered defer:NO];
     self.window.title = @"AIBJ Connect";
-    NSTextField *title = [NSTextField labelWithString:@"AIBJ Connect"];
-    title.font = [NSFont boldSystemFontOfSize:23];
-    title.frame = NSMakeRect(24, 285, 260, 33);
-    [self.window.contentView addSubview:title];
-    NSTextField *endpoint = [NSTextField labelWithString:@"网关   z.aibj.me"];
-    endpoint.alignment = NSTextAlignmentRight;
-    endpoint.frame = NSMakeRect(290, 291, 186, 20);
-    [self.window.contentView addSubview:endpoint];
-    self.accountRow = [NSTextField labelWithString:[Launcher accountText:@{}]];
-    self.accountRow.frame = NSMakeRect(24, 258, 452, 20);
-    self.accountRow.lineBreakMode = NSLineBreakByTruncatingTail;
-    [self.window.contentView addSubview:self.accountRow];
-    NSArray *accountLabels = @[@"刷新余额", @"购买兑换码", @"兑换充值"];
-    NSMutableArray<NSButton *> *accountButtons = [NSMutableArray array];
-    for (NSInteger i = 0; i < 3; i++) {
-        NSButton *b = [NSButton buttonWithTitle:accountLabels[i] target:self action:@selector(openAccount:)];
-        b.tag = i;
-        b.frame = NSMakeRect(20 + 150 * i, 218, 143, 34);
-        [self.window.contentView addSubview:b];
-        [accountButtons addObject:b];
-    }
-    NSButton *account = accountButtons[2];
-    NSArray *sections = @[@"Codex（ChatGPT 桌面版）", @"Claude 桌面版"];
+    self.window.titlebarAppearsTransparent = YES;
+    self.window.titleVisibility = NSWindowTitleHidden;
+    self.window.movableByWindowBackground = YES;
+    Backdrop *root = [[Backdrop alloc] initWithFrame:NSMakeRect(0, 0, 520, 448)];
+    self.window.contentView = root;
+
+    // Header: brand, helper version and gateway.
+    NSImageView *logo = [NSImageView imageViewWithImage:NSApp.applicationIconImage];
+    logo.frame = NSMakeRect(22, 362, 44, 44);
+    [root addSubview:logo];
+    NSTextField *title = label(@"AIBJ Connect", [NSFont systemFontOfSize:20 weight:NSFontWeightSemibold], NSColor.labelColor, NSMakeRect(74, 384, 160, 26));
+    [title sizeToFit];
+    [root addSubview:title];
+    NSString *version = [NSBundle.mainBundle objectForInfoDictionaryKey:@"CFBundleShortVersionString"];
+    NSString *versionText = [version isKindOfClass:NSString.class] && version.length ? [@"v" stringByAppendingString:version] : @"开发版";
+    NSTextField *versionLabel = label(versionText, [NSFont monospacedSystemFontOfSize:11 weight:NSFontWeightMedium], accentColor(), NSZeroRect);
+    [versionLabel sizeToFit];
+    Panel *versionPill = panel(NSMakeRect(NSMaxX(title.frame) + 8, NSMidY(title.frame) - 9, NSWidth(versionLabel.frame) + 14, 18), 9, accentTint(0.10), accentTint(0.40));
+    versionLabel.frameOrigin = NSMakePoint(7, (18 - NSHeight(versionLabel.frame)) / 2);
+    [versionPill addSubview:versionLabel];
+    [root addSubview:versionPill];
+    [root addSubview:label(@"AI 上手助手 · 一键接好 Codex 与 Claude", [NSFont systemFontOfSize:12], NSColor.secondaryLabelColor, NSMakeRect(74, 364, 300, 17))];
+    NSTextField *endpoint = label(@"网关   z.aibj.me", [NSFont monospacedSystemFontOfSize:11 weight:NSFontWeightRegular], NSColor.secondaryLabelColor, NSZeroRect);
+    [endpoint sizeToFit];
+    Panel *gateway = panel(NSMakeRect(498 - NSWidth(endpoint.frame) - 30, 386, NSWidth(endpoint.frame) + 30, 22), 11, cardColor(), borderColor());
+    [gateway addSubview:panel(NSMakeRect(10, 7, 8, 8), 4, NSColor.systemGreenColor, nil)];
+    endpoint.frameOrigin = NSMakePoint(22, (22 - NSHeight(endpoint.frame)) / 2);
+    [gateway addSubview:endpoint];
+    [root addSubview:gateway];
+
+    // Account: balance, usage records, refresh, buy and redeem.
+    Panel *accountCard = panel(NSMakeRect(20, 252, 480, 98), 12, cardColor(), accentTint(0.45));
+    [root addSubview:accountCard];
+    self.balanceCaption = label(@"账户", [NSFont systemFontOfSize:11 weight:NSFontWeightMedium], NSColor.secondaryLabelColor, NSMakeRect(16, 68, 180, 16));
+    self.accountNote = label(@"", [NSFont systemFontOfSize:12], NSColor.secondaryLabelColor, NSMakeRect(200, 68, 264, 16));
+    self.accountNote.alignment = NSTextAlignmentRight;
+    self.balanceValue = label(@"", [NSFont monospacedDigitSystemFontOfSize:26 weight:NSFontWeightSemibold], accentColor(), NSMakeRect(16, 18, 120, 36));
+    self.usageButton = [self iconButton:@"clock.arrow.circlepath" tip:@"使用记录" tag:3];
+    self.refreshButton = [self iconButton:@"arrow.clockwise" tip:@"刷新余额" tag:0];
+    NSButton *buy = [self pushButton:@"购买兑换码" action:@selector(openAccount:) tag:1 frame:NSMakeRect(246, 20, 106, 32)];
+    NSButton *account = [self pushButton:@"兑换充值" action:@selector(openAccount:) tag:2 frame:NSMakeRect(358, 20, 106, 32)];
+    for (NSView *v in @[self.balanceCaption, self.accountNote, self.balanceValue, self.usageButton, self.refreshButton, buy, account]) [accountCard addSubview:v];
+    [self showAccount:@{}];
+
+    // One card per desktop app.
+    NSArray *apps = @[@[@"Codex", @"ChatGPT 桌面版"], @[@"Claude", @"Claude 桌面版"]];
     NSArray *labels = @[@"安装并配置", @"测试连接", @"恢复配置"];
+    NSMutableArray<NSView *> *cards = [NSMutableArray arrayWithObject:accountCard];
     for (NSInteger row = 0; row < 2; row++) {
-        CGFloat top = 180 - 80 * row;
-        NSTextField *heading = [NSTextField labelWithString:sections[row]];
-        heading.font = [NSFont boldSystemFontOfSize:13];
-        heading.frame = NSMakeRect(24, top, 300, 20);
-        [self.window.contentView addSubview:heading];
+        Panel *card = panel(NSMakeRect(20, 154 - 94 * row, 480, 86), 12, cardColor(), borderColor());
+        NSMutableAttributedString *heading = [[NSMutableAttributedString alloc] initWithString:apps[row][0]
+            attributes:@{NSFontAttributeName: [NSFont systemFontOfSize:14 weight:NSFontWeightSemibold], NSForegroundColorAttributeName: NSColor.labelColor}];
+        [heading appendAttributedString:[[NSAttributedString alloc] initWithString:[@"   " stringByAppendingString:apps[row][1]]
+            attributes:@{NSFontAttributeName: [NSFont systemFontOfSize:12], NSForegroundColorAttributeName: NSColor.secondaryLabelColor}]];
+        NSTextField *headingLabel = label(@"", [NSFont systemFontOfSize:14], NSColor.labelColor, NSMakeRect(16, 56, 300, 20));
+        headingLabel.attributedStringValue = heading;
+        [card addSubview:headingLabel];
+        [card addSubview:panel(NSMakeRect(452, 62, 12, 3), 1.5, accentTint(0.8), nil)];
         for (NSInteger i = 0; i < 3; i++) {
-            NSButton *button = [NSButton buttonWithTitle:labels[i] target:self action:@selector(runAction:)];
-            button.tag = row * 3 + i;
-            button.frame = NSMakeRect(20 + 150 * i, top - 40, 143, 34);
-            [self.window.contentView addSubview:button];
+            NSButton *button = [self pushButton:labels[i] action:@selector(runAction:) tag:row * 3 + i frame:NSMakeRect(12 + 152 * i, 12, 150, 34)];
+            if (i == 0) button.bezelColor = buttonColor();
             if (row == 0 && i == 0) button.keyEquivalent = @"\r";
+            [card addSubview:button];
         }
+        [root addSubview:card];
+        [cards addObject:card];
     }
     self.status = [NSTextField wrappingLabelWithString:@"安装、测试和恢复操作将在系统终端中进行。Claude 可选 AIBJ 镜像下载。"];
-    self.status.frame = NSMakeRect(24, 10, 452, 39);
+    self.status.font = [NSFont systemFontOfSize:12];
     self.status.textColor = NSColor.secondaryLabelColor;
-    [self.window.contentView addSubview:self.status];
+    self.status.frame = NSMakeRect(24, 12, 472, 34);
+    [root addSubview:self.status];
     [self.window center];
     [self.window makeKeyAndOrderFront:nil];
     [NSApp activateIgnoringOtherApps:YES];
-    if ([NSProcessInfo.processInfo.arguments containsObject:@"--self-test"]) {
+    if ([args containsObject:@"--self-test"]) {
         __block NSURL *opened = nil;
         self.openBrowser = ^BOOL(NSURL *url) { opened = url; return YES; };
         [account performClick:nil];
-        NSString *row = [Launcher accountText:@{@"connected": @YES, @"email": @"ab***@qq.com", @"has_amount": @YES, @"label": @"钱包余额", @"balance": @1.5}];
-        if (![row isEqualToString:@"账户   ab***@qq.com    钱包余额 $1.50"]) exit(4);
-        if (![safeURL(@"javascript:alert(1)") isEqualToString:defaultRedeemURL]) exit(4);
         if (![opened.absoluteString isEqualToString:@"https://z.aibj.me/redeem"] ||
-            ![endpoint.stringValue isEqualToString:[@"网关   " stringByAppendingString:opened.host]] ||
-            !NSContainsRect(self.window.contentView.bounds, account.frame) ||
-            account.fittingSize.width > NSWidth(account.frame)) exit(4);
-        for (NSView *sibling in self.window.contentView.subviews) {
-            if (sibling != account && NSIntersectsRect(sibling.frame, account.frame)) exit(4);
+            ![endpoint.stringValue isEqualToString:[@"网关   " stringByAppendingString:opened.host]]) exit(4);
+        [self.usageButton performClick:nil];
+        if (![opened.absoluteString isEqualToString:@"https://z.aibj.me/usage"]) exit(4);
+        [self showAccount:@{@"connected": @YES, @"email": @"ab***@qq.com", @"has_amount": @YES, @"label": @"钱包余额", @"balance": @1.5}];
+        if (![self.balanceValue.stringValue isEqualToString:@"$1.50"] || ![self.balanceCaption.stringValue isEqualToString:@"钱包余额"] ||
+            ![self.accountNote.stringValue isEqualToString:@"ab***@qq.com"]) exit(4);
+        if (![safeURL(@"javascript:alert(1)") isEqualToString:defaultRedeemURL]) exit(4);
+        if (![versionText hasPrefix:@"v"] || versionLabel.fittingSize.width > NSWidth(versionLabel.frame) + 1) exit(4);
+        // Nothing may overlap, spill out of its card, or truncate its title.
+        NSMutableArray<NSView *> *groups = [NSMutableArray arrayWithObject:root];
+        [groups addObjectsFromArray:cards];
+        for (NSView *group in groups) {
+            for (NSView *a in group.subviews) {
+                if (!NSContainsRect(group.bounds, a.frame)) exit(4);
+                if ([a isKindOfClass:NSButton.class] && ((NSButton *)a).bordered && a.fittingSize.width > NSWidth(a.frame)) exit(4);
+                for (NSView *b in group.subviews) {
+                    if (a != b && NSIntersectsRect(a.frame, b.frame)) exit(4);
+                }
+            }
         }
         for (NSString *name in @[@"connect", @"test", @"undo", @"claude-desktop-connect", @"claude-desktop-test", @"claude-desktop-undo", @"install-macos"]) {
             NSURL *script = [NSBundle.mainBundle URLForResource:name withExtension:@"command"];
             if (!script || ![NSFileManager.defaultManager isExecutableFileAtPath:script.path]) exit(2);
         }
-        if ([NSProcessInfo.processInfo.arguments containsObject:@"--emit-dock-icon"]) {
-            NSView *view = NSApp.dockTile.contentView;
-            NSBitmapImageRep *rep = [view bitmapImageRepForCachingDisplayInRect:view.bounds];
+        NSView *capture = nil;
+        if ([args containsObject:@"--emit-dock-icon"]) capture = NSApp.dockTile.contentView;
+        if ([args containsObject:@"--emit-window"]) capture = root;
+        if (capture) {
+            NSBitmapImageRep *rep = [capture bitmapImageRepForCachingDisplayInRect:capture.bounds];
             if (!rep) exit(5);
-            [view cacheDisplayInRect:view.bounds toBitmapImageRep:rep];
+            [capture cacheDisplayInRect:capture.bounds toBitmapImageRep:rep];
             NSData *png = [rep representationUsingType:NSBitmapImageFileTypePNG properties:@{}];
             if (!png.length) exit(5);
             [NSFileHandle.fileHandleWithStandardOutput writeData:png];

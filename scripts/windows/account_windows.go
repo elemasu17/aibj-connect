@@ -15,6 +15,7 @@ const (
 	wmAccount      = 0x8003
 	buyButtonID    = 8
 	redeemButtonID = 9
+	usageButtonID  = 10
 )
 
 type accountView struct {
@@ -27,26 +28,39 @@ type accountView struct {
 	RedeemURL string  `json:"redeem_url"`
 }
 
-const defaultRedeemURL = "https://z.aibj.me/redeem"
-
-var (
-	accountLabel uintptr
-	account      = accountView{BuyURL: defaultRedeemURL, RedeemURL: defaultRedeemURL}
-	accountQueue = make(chan accountView, 1)
+const (
+	defaultRedeemURL = "https://z.aibj.me/redeem"
+	usageURL         = "https://z.aibj.me/usage"
 )
 
-func (a accountView) text() string {
+type accountResult struct {
+	view accountView
+	ok   bool
+}
+
+var (
+	balanceCaption, balanceValue, accountNote uintptr
+	refreshing                                bool // the user asked; only touched on the UI thread
+	account                                   = accountView{BuyURL: defaultRedeemURL, RedeemURL: defaultRedeemURL}
+	accountQueue                              = make(chan accountResult, 1)
+)
+
+// fields returns the caption, the large amount and the note on the right.
+func (a accountView) fields() (caption, value, note string) {
 	if !a.Connected {
-		return "账户   未接入，点「安装并配置」登录或注册"
-	}
-	who := a.Email
-	if who == "" {
-		who = "已接入"
+		return "账户", "未接入", "点「安装并配置」登录或注册"
 	}
 	if !a.HasAmount {
-		return "账户   " + who
+		return "账户", "已接入", a.Email
 	}
-	return fmt.Sprintf("账户   %s    %s $%.2f", who, a.Label, a.Balance)
+	caption, note = a.Label, a.Email
+	if caption == "" {
+		caption = "余额"
+	}
+	if note == "" {
+		note = "已接入"
+	}
+	return caption, fmt.Sprintf("$%.2f", a.Balance), note
 }
 
 func safeURL(u, fallback string) string {
@@ -65,19 +79,40 @@ func refreshAccount(hwnd uintptr) {
 			return e
 		})
 		var a accountView
-		if err != nil || json.Unmarshal(bytes.TrimSpace(out), &a) != nil {
-			return // Offline: keep the default row and links.
-		}
+		ok := err == nil && json.Unmarshal(bytes.TrimSpace(out), &a) == nil
 		a.BuyURL = safeURL(a.BuyURL, defaultRedeemURL)
 		a.RedeemURL = safeURL(a.RedeemURL, defaultRedeemURL)
-		accountQueue <- a
+		accountQueue <- accountResult{view: a, ok: ok}
 		user32.NewProc("PostMessageW").Call(hwnd, wmAccount, 0, 0)
 	}()
 }
 
-func showAccount(a accountView) {
-	account = a
-	setText(accountLabel, a.text())
+func showAccount(r accountResult) {
+	asked := refreshing
+	refreshing = false
+	if !r.ok { // Offline: keep the current row and links.
+		if asked {
+			setText(accountNote, "暂时无法读取，请稍后再点刷新")
+		}
+		return
+	}
+	account = r.view
+	caption, value, note := r.view.fields()
+	setText(balanceCaption, caption)
+	setText(balanceValue, value)
+	setText(accountNote, note)
+	// The icons follow the amount, so a longer balance pushes them right.
+	width := min(measure(fonts.balance, value)+s(4), s(168))
+	move(balanceValue, s(36), s(112), width, s(42))
+	x := s(36) + width + s(6)
+	move(dialogItem(usageButtonID), x, s(121), s(26), s(26))
+	move(dialogItem(accountButtonID), x+s(28), s(121), s(26), s(26))
+}
+
+func dialogItem(id uintptr) uintptr {
+	parent, _, _ := user32.NewProc("GetParent").Call(balanceValue)
+	h, _, _ := user32.NewProc("GetDlgItem").Call(parent, id)
+	return h
 }
 
 func openAccountLink(url, done string) {
