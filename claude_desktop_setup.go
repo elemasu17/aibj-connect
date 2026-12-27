@@ -38,7 +38,7 @@ type claudeDesktopEnv struct {
 func runClaudeDesktop(action string, args []string) error {
 	fs := flag.NewFlagSet(action, flag.ContinueOnError)
 	auth := fs.String("auth", "", "接入方式 key 或 device")
-	source := fs.String("source", "", "下载来源 mirror（AIBJ 国内镜像）或 official（Claude 官网）")
+	source := fs.String("source", "", "下载来源 mirror（AIBJ 镜像）或 official（Claude 官网）")
 	yes := fs.Bool("yes", false, "自动同意安装和配置")
 	probe := fs.Bool("probe", false, "单独同意发送一次可能计费的模型测试")
 	reconfigure := fs.Bool("reconfigure", false, "从其他第三方配置切换到 AIBJ")
@@ -105,7 +105,7 @@ func chooseClaudeSource(in *bufio.Reader, interactive bool) (claudeSource, error
 		return claudeSources[selected].source, nil
 	}
 	for {
-		fmt.Fprint(os.Stderr, "输入 1 或 2，直接回车选择国内镜像，Q 退出：")
+		fmt.Fprint(os.Stderr, "输入 1 或 2，直接回车选择 AIBJ 镜像，Q 退出：")
 		line, err := in.ReadString('\n')
 		if err != nil && len(line) == 0 {
 			return "", errMenuCanceled
