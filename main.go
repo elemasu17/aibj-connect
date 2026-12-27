@@ -226,6 +226,12 @@ func run() error {
 		})
 		return err
 	}
+	if action == "account-info" {
+		if len(os.Args) != 2 {
+			return errors.New("仅用于助手窗口")
+		}
+		return runAccountInfo(os.Stdout)
+	}
 	if action == "update-check" || action == "update-apply" {
 		return runUpdate(action, os.Args[2:])
 	}
@@ -302,7 +308,7 @@ func run() error {
 	in := bufio.NewReader(&consoleInput{source: os.Stdin, terminal: term.IsTerminal(int(os.Stdin.Fd()))})
 	r := relay{relayOrigin, &http.Client{Timeout: 45 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}}
 	options := setupOptions{model: *model, auth: *auth, group: requestedGroup, yes: *yes, probe: *probe, deviceCode: *deviceCode,
-		interactive: term.IsTerminal(int(os.Stdin.Fd())) && term.IsTerminal(int(os.Stderr.Fd())), openBrowser: openBrowser,
+		interactive: term.IsTerminal(int(os.Stdin.Fd())) && term.IsTerminal(int(os.Stderr.Fd())), askSavedAccount: true, openBrowser: openBrowser,
 		askRestart: askDesktopRestart, restart: restartDesktop, checkDesktop: requireOfficialDesktop,
 		reconfigure: *reconfigure, wrapper: wrapperConnect}
 	return setupGateway(context.Background(), action, config, state, options, in, r, v)
@@ -314,6 +320,7 @@ type setupOptions struct {
 	model, auth                         string
 	group                               int
 	yes, probe, interactive, deviceCode bool
+	askSavedAccount                     bool // Offer to switch accounts when a key is saved.
 	openBrowser                         func(string) error
 	askRestart                          func(string) (bool, error)
 	restart                             func() error
@@ -528,6 +535,26 @@ func setupGateway(ctx context.Context, action, config, state string, options set
 // obtainKey reuses a saved key or runs the selected account flow. chooseGroup
 // is only called for device pairing; an API key keeps its existing group.
 func obtainKey(ctx context.Context, product string, options setupOptions, in *bufio.Reader, relay relay, v vault, saved pairing, chooseGroup func() (int, error)) (string, []string, error) {
+	if saved.Key != "" && saved.Device == "" && options.askSavedAccount && options.interactive && !options.yes && options.auth == "" {
+		if saved.Email == "" {
+			// Older helpers did not record the account; ask the relay once.
+			if info, err := relay.account(ctx, saved.Key); err == nil && info.Email != "" {
+				saved.Email = info.Email
+				_ = v.save(saved)
+			}
+		}
+		reuse, err := chooseSavedAccount(in, saved, product)
+		if err != nil {
+			return "", nil, err
+		}
+		if !reuse {
+			// Only this computer forgets the key; it stays valid on the account.
+			if err := v.clear(); err != nil {
+				return "", nil, err
+			}
+			saved = pairing{}
+		}
+	}
 	method, e := authChoice(in, options.auth, saved, options.interactive)
 	if e != nil {
 		return "", nil, e
@@ -542,7 +569,7 @@ func obtainKey(ctx context.Context, product string, options setupOptions, in *bu
 	var models []string
 	switch {
 	case saved.Key != "" && saved.Device == "":
-		fmt.Fprintln(os.Stderr, "已找到本机授权，继续用原密钥配置 "+product+"。")
+		fmt.Fprintln(os.Stderr, "继续用"+savedAccountLabel(saved)+"配置 "+product+"。")
 		key = saved.Key
 	case method == "key":
 		fmt.Fprintln(os.Stderr, "已有 API Key 会沿用原分组。请在 "+accountOrigin+" 的「API 密钥」核对这把密钥的分组。")

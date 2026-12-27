@@ -32,12 +32,12 @@ var buildVersion string
 // The release workflow signs latest.json with the private half of this key.
 // Anyone who can write the bucket or the edge still cannot push an update.
 const (
-	updateBase      = "https://aibj.me/downloads/connect/"
-	maxUpdateIndex  = 64 << 10
-	maxUpdateZip    = 256 << 20
-	maxUpdateFiles  = 512 << 20
-	launcherApp     = "AIBJ Connect.app"
-	launcherExe     = "AIBJ Connect.exe"
+	updateBase     = "https://aibj.me/downloads/connect/"
+	maxUpdateIndex = 64 << 10
+	maxUpdateZip   = 256 << 20
+	maxUpdateFiles = 512 << 20
+	launcherApp    = "AIBJ Connect.app"
+	launcherExe    = "AIBJ Connect.exe"
 )
 
 var releaseTag = regexp.MustCompile(`^v(0|[1-9][0-9]{0,4})\.(0|[1-9][0-9]{0,4})\.(0|[1-9][0-9]{0,4})$`)
