@@ -51,7 +51,7 @@ for platform in darwin windows; do
     cp scripts/macos/Info.plist "$app/Contents/"
     /bin/bash scripts/macos/build-icon.sh "$resources/AIBJConnect.icns"
     cp -R "$pkg/bin" "$pkg/media" "$pkg/SHA256SUMS" "$pkg/install-macos.command" "$resources/"
-    for action in connect test undo claude-connect claude-test claude-undo; do install -m 755 scripts/macos/action.command "$resources/$action.command"; done
+    for action in connect test undo claude-desktop-connect claude-desktop-test claude-desktop-undo; do install -m 755 scripts/macos/action.command "$resources/$action.command"; done
     xcrun clang -fobjc-arc -O2 -arch x86_64 -arch arm64 -mmacosx-version-min=11.0 -framework Cocoa scripts/macos/main.m -o "$app/Contents/MacOS/AIBJConnect"
     /usr/bin/codesign --force --sign - --timestamp=none "$app"
     /usr/bin/codesign --verify --strict "$app"

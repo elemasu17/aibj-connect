@@ -199,7 +199,8 @@ var errSkipDesktop = errors.New("desktop restart skipped")
 
 func isGUIAction(action string) bool {
 	switch action {
-	case "gui-connect", "gui-test", "gui-undo", "gui-claude-connect", "gui-claude-test", "gui-claude-undo":
+	case "gui-connect", "gui-test", "gui-undo", "gui-claude-connect", "gui-claude-test", "gui-claude-undo",
+		"gui-claude-desktop-connect", "gui-claude-desktop-test", "gui-claude-desktop-undo":
 		return true
 	}
 	return false
@@ -233,6 +234,9 @@ func run() error {
 	}
 	if isClaudeAction(action) {
 		return runClaude(action, os.Args[2:])
+	}
+	if isClaudeDesktopAction(action) {
+		return runClaudeDesktop(action, os.Args[2:])
 	}
 	if isGUIAction(action) || action == "prepare-desktop" {
 		if len(os.Args) != 2 {

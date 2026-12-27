@@ -28,7 +28,11 @@ type windowsDesktop struct {
 // Resolve the executable and activation ID from the same registered, Store-signed
 // package. A standalone codex.exe (including the bundled CLI) must not be stopped.
 func installedDesktop() (windowsDesktop, error) {
-	name, err := officialDesktopPackage()
+	return installedPackage(storeFamily, true)
+}
+
+func installedPackage(family string, storeOnly bool) (windowsDesktop, error) {
+	name, err := storePackage(family, storeOnly)
 	if err != nil {
 		return windowsDesktop{}, err
 	}
@@ -40,12 +44,12 @@ func installedDesktop() (windowsDesktop, error) {
 	status, _, _ := systemKernel.NewProc("GetPackagePathByFullName").Call(
 		uintptr(unsafe.Pointer(windows.StringToUTF16Ptr(name))), uintptr(unsafe.Pointer(&size)), uintptr(unsafe.Pointer(&path[0])))
 	if status != 0 {
-		return windowsDesktop{}, fmt.Errorf("读取 ChatGPT 安装位置失败：%d", status)
+		return windowsDesktop{}, fmt.Errorf("读取应用安装位置失败：%d", status)
 	}
-	return desktopFromManifest(windows.UTF16ToString(path))
+	return desktopFromManifest(windows.UTF16ToString(path), family)
 }
 
-func desktopFromManifest(dir string) (windowsDesktop, error) {
+func desktopFromManifest(dir, family string) (windowsDesktop, error) {
 	data, _, err := readOptional(filepath.Join(dir, "AppxManifest.xml"))
 	if err != nil {
 		return windowsDesktop{}, err
@@ -57,13 +61,13 @@ func desktopFromManifest(dir string) (windowsDesktop, error) {
 		} `xml:"Applications>Application"`
 	}
 	if xml.Unmarshal(data, &pkg) != nil || len(pkg.Apps) == 0 || pkg.Apps[0].ID == "" || !filepath.IsLocal(pkg.Apps[0].Exe) {
-		return windowsDesktop{}, errors.New("无法识别 ChatGPT 安装清单中的应用")
+		return windowsDesktop{}, errors.New("无法识别安装清单中的应用")
 	}
 	user, err := windows.GetCurrentProcessToken().GetTokenUser()
 	if err != nil {
 		return windowsDesktop{}, err
 	}
-	app := windowsDesktop{exe: filepath.Join(dir, pkg.Apps[0].Exe), appID: storeFamily + "!" + pkg.Apps[0].ID, user: user.User.Sid}
+	app := windowsDesktop{exe: filepath.Join(dir, pkg.Apps[0].Exe), appID: family + "!" + pkg.Apps[0].ID, user: user.User.Sid}
 	err = windows.ProcessIdToSessionId(windows.GetCurrentProcessId(), &app.session)
 	return app, err
 }
@@ -149,7 +153,7 @@ func (app windowsDesktop) processes(stop bool) (bool, error) {
 			if terminateErr != nil {
 				return false, terminateErr
 			}
-			return false, errors.New("等待 ChatGPT 退出超时")
+			return false, errors.New("等待应用退出超时")
 		}
 	}
 	return len(targets) != 0, nil
@@ -160,6 +164,10 @@ func restartDesktop() error {
 	if err != nil {
 		return err
 	}
+	return app.relaunch()
+}
+
+func (app windowsDesktop) relaunch() error {
 	dir, err := windows.GetWindowsDirectory()
 	if err != nil {
 		return err
@@ -184,5 +192,5 @@ func (app windowsDesktop) restart(launch func() error) error {
 			return err
 		}
 	}
-	return errors.New("未检测到 ChatGPT 启动")
+	return errors.New("未检测到应用启动")
 }

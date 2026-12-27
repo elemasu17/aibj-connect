@@ -39,7 +39,13 @@ func officialDesktopInstalled() (bool, error) {
 	return name != "", err
 }
 
-func officialDesktopPackage() (string, error) {
+func officialDesktopPackage() (string, error) { return storePackage(storeFamily, true) }
+
+// storePackage returns the full name of a package in this family that is
+// registered for the current user, or "" when there is none. The family name
+// already pins the publisher. OpenAI's direct MSIX also reports the Store
+// origin; Anthropic's sideloaded MSIX does not, so storeOnly is optional.
+func storePackage(storeFamily string, storeOnly bool) (string, error) {
 	for _, api := range []*windows.LazyProc{listPackages, openPackageInfo, closePackageInfo, getAppIDs, getOrigin} {
 		if err := api.Find(); err != nil {
 			return "", err
@@ -79,6 +85,9 @@ func officialDesktopPackage() (string, error) {
 		}
 		if !registered {
 			continue
+		}
+		if !storeOnly {
+			return windows.UTF16PtrToString(name), nil
 		}
 		var origin uint32
 		status, _, _ = getOrigin.Call(uintptr(unsafe.Pointer(name)), uintptr(unsafe.Pointer(&origin)))
@@ -231,9 +240,9 @@ func runDesktopAction(action string) error {
 		return err
 	}
 	switch action {
-	case "gui-test", "gui-undo", "gui-claude-test", "gui-claude-undo":
+	case "gui-test", "gui-undo", "gui-claude-test", "gui-claude-undo", "gui-claude-desktop-test", "gui-claude-desktop-undo":
 		return consoleCommand(source, strings.TrimPrefix(action, "gui-")).Run()
-	case "gui-claude-connect":
+	case "gui-claude-connect", "gui-claude-desktop-connect":
 		// Claude Code calls the per-user copy, so install it before configuring.
 		dest, err := installedHelperPath()
 		if err != nil {
@@ -242,7 +251,7 @@ func runDesktopAction(action string) error {
 		if err := installWindowsHelper(source, dest); err != nil {
 			return fmt.Errorf("安装当前用户的凭据助手失败：%w", err)
 		}
-		return consoleCommand(dest, "claude-connect").Run()
+		return consoleCommand(dest, strings.TrimPrefix(action, "gui-")).Run()
 	}
 	preflight := consoleCommand(source, "detect")
 	if action == "prepare-desktop" {

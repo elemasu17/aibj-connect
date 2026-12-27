@@ -36,6 +36,11 @@ func downloadDesktopMSIX(ctx context.Context, transport http.RoundTripper, arch,
 // Inspect the manifest without unpacking any application files. Windows
 // verifies the actual signature separately before App Installer is opened.
 func checkMSIXIdentity(path, arch string) error {
+	return checkPackageIdentity(path, arch, "OpenAI.Codex", "CN=50BDFD77-8903-4850-9FFE-6E8522F64D5B")
+}
+
+// checkPackageIdentity requires one Identity element with this name, publisher and architecture.
+func checkPackageIdentity(path, arch, name, publisher string) error {
 	z, err := zip.OpenReader(path)
 	if err != nil {
 		return err
@@ -74,8 +79,8 @@ func checkMSIXIdentity(path, arch string) error {
 		return errors.New("无法识别安装包清单")
 	}
 	id := pkg.Identity[0]
-	// Publisher ID 2p2nqsd0c76g0 in the installed package family.
-	if id.Name != "OpenAI.Codex" || id.Publisher != "CN=50BDFD77-8903-4850-9FFE-6E8522F64D5B" ||
+	// The publisher's hash forms the package family ID, such as 2p2nqsd0c76g0.
+	if id.Name != name || id.Publisher != publisher ||
 		!(arch == "amd64" && id.Arch == "x64" || arch == "arm64" && id.Arch == "arm64") {
 		return errors.New("安装包的应用、发布者或处理器架构不符")
 	}

@@ -1,13 +1,14 @@
 [CmdletBinding()]
 param(
-    [ValidateSet('connect','detect','test','undo','provision-media','claude-connect','claude-detect','claude-test','claude-undo')] [string]$Action = 'connect',
+    [ValidateSet('connect','detect','test','undo','provision-media','claude-connect','claude-detect','claude-test','claude-undo','claude-desktop-connect','claude-desktop-detect','claude-desktop-test','claude-desktop-undo')] [string]$Action = 'connect',
     [string]$Model,
     [ValidateSet('key','device')] [string]$Auth,
     [ValidateSet('stable020','stable015','discount010')] [string]$Group,
     [switch]$Yes,
     [switch]$Probe,
     [switch]$DeviceCode,
-    [switch]$Reconfigure
+    [switch]$Reconfigure,
+    [ValidateSet('mirror','official')] [string]$DownloadSource
 )
 $ErrorActionPreference = 'Stop'
 if ($Action -eq 'connect' -or $Action -eq 'provision-media') {
@@ -125,13 +126,14 @@ if ($Action -like 'claude-*') {
     if ($Probe) { $claudeOptions += '-probe' }
     if ($DeviceCode) { $claudeOptions += '-device-code' }
     if ($Reconfigure) { $claudeOptions += '-reconfigure' }
-    if ($Action -ne 'claude-connect') {
+    if ($DownloadSource) { $claudeOptions += @('-source', $DownloadSource) }
+    if ($Action -ne 'claude-connect' -and $Action -ne 'claude-desktop-connect') {
         & $source $Action @claudeOptions
         exit $LASTEXITCODE
     }
     # Claude Code calls the per-user helper copy for its credential.
     Install-Helper
-    & $helper claude-connect @claudeOptions
+    & $helper $Action @claudeOptions
     exit $LASTEXITCODE
 }
 if ($Action -ne 'connect') {

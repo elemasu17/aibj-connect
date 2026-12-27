@@ -16,7 +16,7 @@ import (
 
 const (
 	desktopDownloadBase = "https://persistent.oaistatic.com/codex-app-prod/"
-	maxInstallerSize    = 2 << 30
+	maxInstallerSize    = 4 << 30 // Claude's offline installers exceed 2 GiB.
 	installerIdleLimit  = time.Minute
 )
 
