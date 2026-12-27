@@ -1,9 +1,11 @@
 #import <Cocoa/Cocoa.h>
+#import <dlfcn.h>
 
 @interface Launcher : NSObject <NSApplicationDelegate>
 @property(strong) NSWindow *window;
 @property(strong) NSTextField *status;
 @property(copy) BOOL (^openBrowser)(NSURL *);
+@property BOOL updating;
 @end
 
 @implementation Launcher
@@ -30,7 +32,107 @@
         : [@"请在浏览器中打开 " stringByAppendingString:url.absoluteString];
 }
 
+// The bundled helper checks the signed index on aibj.me, then downloads,
+// verifies and swaps the files. The launcher only asks and relaunches.
+- (NSString *)helperPath {
+#if defined(__arm64__)
+    NSString *arch = @"arm64";
+#else
+    NSString *arch = @"amd64";
+#endif
+    return [NSBundle.mainBundle pathForResource:[@"aibj-connect-" stringByAppendingString:arch] ofType:nil inDirectory:@"bin"];
+}
+
+- (void)runHelper:(NSArray<NSString *> *)args done:(void (^)(int status, NSString *out, NSString *err))done {
+    NSString *helper = [self helperPath];
+    if (!helper) { done(-1, @"", @"找不到助手程序"); return; }
+    dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{
+        NSTask *task = [[NSTask alloc] init];
+        task.executableURL = [NSURL fileURLWithPath:helper];
+        task.arguments = args;
+        NSPipe *outPipe = [NSPipe pipe], *errPipe = [NSPipe pipe];
+        task.standardOutput = outPipe;
+        task.standardError = errPipe;
+        NSError *error = nil;
+        int status = -1;
+        NSData *outData = [NSData data], *errData = [NSData data];
+        if ([task launchAndReturnError:&error]) {
+            outData = [outPipe.fileHandleForReading readDataToEndOfFile];
+            errData = [errPipe.fileHandleForReading readDataToEndOfFile];
+            [task waitUntilExit];
+            status = task.terminationStatus;
+        }
+        NSString *out = [[NSString alloc] initWithData:outData encoding:NSUTF8StringEncoding] ?: @"";
+        NSString *err = [[NSString alloc] initWithData:errData encoding:NSUTF8StringEncoding] ?: @"";
+        dispatch_async(dispatch_get_main_queue(), ^{ done(status, out, err); });
+    });
+}
+
+// A quarantined app opened where it was unzipped runs from a read-only
+// translocated copy. Update the original folder instead, as Sparkle does.
+- (NSString *)appPath {
+    NSString *app = NSBundle.mainBundle.bundlePath;
+    if (![app containsString:@"/AppTranslocation/"]) return app;
+    void *security = dlopen("/System/Library/Frameworks/Security.framework/Security", RTLD_LAZY);
+    CFURLRef (*original)(CFURLRef, CFErrorRef *) = security ? dlsym(security, "SecTranslocateCreateOriginalPathForURL") : NULL;
+    if (!original) return nil;
+    CFURLRef url = original((__bridge CFURLRef)NSBundle.mainBundle.bundleURL, NULL);
+    return url ? ((__bridge_transfer NSURL *)url).path : nil;
+}
+
+- (void)checkForUpdate {
+    NSString *app = [self appPath];
+    if (!app) return;
+    [self runHelper:@[@"update-check", app] done:^(int status, NSString *out, NSString *err) {
+        NSDictionary *info = status == 0 ? [NSJSONSerialization JSONObjectWithData:[out dataUsingEncoding:NSUTF8StringEncoding] options:0 error:nil] : nil;
+        NSString *version = [info isKindOfClass:NSDictionary.class] ? info[@"version"] : nil;
+        if (![version isKindOfClass:NSString.class] || version.length == 0) return;
+        NSString *notes = [info[@"notes"] isKindOfClass:NSString.class] ? info[@"notes"] : @"";
+        NSAlert *alert = [[NSAlert alloc] init];
+        alert.messageText = [NSString stringWithFormat:@"发现新版本 %@", version];
+        alert.informativeText = [(notes.length ? [notes stringByAppendingString:@"\n\n"] : @"")
+            stringByAppendingString:@"更新约需一分钟，完成后助手会自动重新打开。原有配置和登录不受影响。"];
+        [alert addButtonWithTitle:@"现在更新"];
+        [alert addButtonWithTitle:@"以后再说"];
+        [alert beginSheetModalForWindow:self.window completionHandler:^(NSModalResponse response) {
+            if (response != NSAlertFirstButtonReturn) {
+                self.status.stringValue = @"已跳过更新，下次打开助手时会再提示。";
+                return;
+            }
+            [self applyUpdate:version];
+        }];
+    }];
+}
+
+- (void)applyUpdate:(NSString *)version {
+    self.updating = YES;
+    self.status.stringValue = [NSString stringWithFormat:@"正在更新到 %@，请稍候…", version];
+    [self runHelper:@[@"update-apply", [self appPath] ?: NSBundle.mainBundle.bundlePath] done:^(int status, NSString *out, NSString *err) {
+        self.updating = NO;
+        NSString *path = [out stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
+        if (status != 0 || path.length == 0) {
+            NSString *reason = [[err stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet]
+                componentsSeparatedByString:@"\n"].lastObject ?: @"";
+            self.status.stringValue = [@"更新未完成，仍在使用当前版本。" stringByAppendingString:reason];
+            return;
+        }
+        NSWorkspaceOpenConfiguration *config = [NSWorkspaceOpenConfiguration configuration];
+        config.createsNewApplicationInstance = YES;
+        [NSWorkspace.sharedWorkspace openApplicationAtURL:[NSURL fileURLWithPath:path] configuration:config
+            completionHandler:^(NSRunningApplication *app, NSError *error) {
+                dispatch_async(dispatch_get_main_queue(), ^{
+                    if (error) { self.status.stringValue = @"已更新，请重新打开 AIBJ Connect。"; return; }
+                    [NSApp terminate:nil];
+                });
+            }];
+    }];
+}
+
 - (void)runAction:(NSButton *)sender {
+    if (self.updating) {
+        self.status.stringValue = @"正在更新助手，请稍候。";
+        return;
+    }
     NSArray *names = @[@"connect", @"test", @"undo", @"claude-desktop-connect", @"claude-desktop-test", @"claude-desktop-undo"];
     NSURL *file = [[NSBundle mainBundle] URLForResource:names[sender.tag] withExtension:@"command"];
     NSURL *terminal = [NSWorkspace.sharedWorkspace URLForApplicationWithBundleIdentifier:@"com.apple.Terminal"];
@@ -112,6 +214,7 @@
         }
         exit(self.window.visible ? 0 : 3);
     }
+    [self checkForUpdate];
 }
 - (BOOL)applicationShouldTerminateAfterLastWindowClosed:(NSApplication *)sender { return YES; }
 @end

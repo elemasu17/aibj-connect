@@ -139,5 +139,5 @@ func latestClaudeDesktop(ctx context.Context, transport http.RoundTripper, sourc
 	if len(sum) != 64 || strings.Trim(sum, "0123456789abcdef") != "" {
 		return claudeDesktopRelease{}, errors.New("AIBJ 镜像缺少安装包校验值")
 	}
-	return claudeDesktopRelease{index.Version, claudeMirrorBase + index.Version + "/" + strings.ReplaceAll(platform, "/", "-") + "/" + file, "AIBJ 镜像", sum}, nil
+	return claudeDesktopRelease{index.Version, claudeMirrorBase + strings.ReplaceAll(platform, "/", "-") + "/" + file, "AIBJ 镜像", sum}, nil
 }

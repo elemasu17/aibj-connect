@@ -57,7 +57,7 @@ func TestClaudeDesktopSources(t *testing.T) {
 		return &http.Response{StatusCode: http.StatusOK, Body: ioNop(`{"version":"20.3155.1","files":{"win32/arm64/msix":"Claude-36341367c8cb1f07dc05a61b28902830e86018f4.msix","win32/x64/msix":"../x.msix"},"sha256":{"win32/arm64/msix":"` + strings.Repeat("ab", 32) + `"}}`), Header: http.Header{}}, nil
 	})
 	release, err = latestClaudeDesktop(context.Background(), mirror, claudeFromMirror, "win32/arm64/msix")
-	if err != nil || release.sha256 != strings.Repeat("ab", 32) || release.link != "https://aibj.me/downloads/claude-desktop/20.3155.1/win32-arm64-msix/Claude-36341367c8cb1f07dc05a61b28902830e86018f4.msix" {
+	if err != nil || release.sha256 != strings.Repeat("ab", 32) || release.link != "https://aibj.me/downloads/claude-desktop/win32-arm64-msix/Claude-36341367c8cb1f07dc05a61b28902830e86018f4.msix" {
 		t.Fatal(release, err)
 	}
 	for _, platform := range []string{"win32/x64/msix", "darwin/universal/dmg"} {

@@ -1,0 +1,94 @@
+name: Publish AIBJ Connect
+# When a GitHub release is published, copy its assets to the R2 bucket behind
+# aibj.me/downloads/connect/, overwriting the previous release, and write the
+# signed latest.json that installed helpers read to update themselves.
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Release tag to publish, such as v0.3.2
+        required: true
+permissions:
+  contents: read
+concurrency:
+  group: publish-connect
+  cancel-in-progress: false
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      TAG: ${{ inputs.tag || github.event.release.tag_name }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.tag || github.event.release.tag_name }}
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - name: Download and check the release assets
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          [[ "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "Unexpected tag $TAG" >&2; exit 1; }
+          mkdir dist
+          gh release download "$TAG" -R "$GITHUB_REPOSITORY" -D dist \
+            -p aibj-connect-darwin.zip -p aibj-connect-windows.zip -p install-macos.sh -p install-windows.ps1 -p SHA256SUMS
+          (cd dist && sha256sum -c SHA256SUMS)
+          # The install scripts must point at the unversioned mirror path.
+          grep -q "https://aibj.me/downloads/connect/aibj-connect-darwin.zip" dist/install-macos.sh
+          grep -q "https://aibj.me/downloads/connect/aibj-connect-windows.zip" dist/install-windows.ps1
+      - name: Sign the update index
+        env:
+          AIBJ_UPDATE_SIGNING_KEY: ${{ secrets.AIBJ_UPDATE_SIGNING_KEY }}
+        run: go run ./scripts/updateindex -version "$TAG" -notes "docs/releases/$TAG.md" -dir dist > dist/latest.json
+      - name: Upload to R2
+        env:
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          AWS_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+          AWS_DEFAULT_REGION: auto
+          AWS_REQUEST_CHECKSUM_CALCULATION: when_required
+          AWS_RESPONSE_CHECKSUM_VALIDATION: when_required
+        run: |
+          set -euo pipefail
+          endpoint="https://$CLOUDFLARE_ACCOUNT_ID.r2.cloudflarestorage.com"
+          put() {
+            aws s3 cp "dist/$1" "s3://connect-aibj-cc/connect/$1" --endpoint-url "$endpoint" --content-type "$2" --only-show-errors
+            size="$(aws s3api head-object --bucket connect-aibj-cc --key "connect/$1" --endpoint-url "$endpoint" --query ContentLength --output text)"
+            [[ "$size" == "$(stat -c %s "dist/$1")" ]] || { echo "Size mismatch for $1" >&2; exit 1; }
+            echo "Uploaded $1 ($size bytes)"
+          }
+          put aibj-connect-darwin.zip application/zip
+          put aibj-connect-windows.zip application/zip
+          put SHA256SUMS 'text/plain; charset=utf-8'
+          put install-macos.sh 'text/plain; charset=utf-8'
+          put install-windows.ps1 'text/plain; charset=utf-8'
+          # Last, so helpers are only told about a release whose files are in place.
+          put latest.json 'application/json; charset=utf-8'
+      - name: Read back from aibj.me
+        run: |
+          set -euo pipefail
+          for i in $(seq 1 12); do
+            if curl -fsS "https://aibj.me/downloads/connect/latest.json?t=$(date +%s)" | cmp -s - dist/latest.json; then
+              curl -fsS -o /tmp/w.zip "https://aibj.me/downloads/connect/aibj-connect-windows.zip?t=$(date +%s)"
+              cmp -s /tmp/w.zip dist/aibj-connect-windows.zip && { echo "aibj.me serves $TAG"; exit 0; }
+            fi
+            sleep 30
+          done
+          echo "aibj.me does not serve $TAG yet" >&2
+          exit 1
+      - name: Notify DingTalk on failure
+        if: failure()
+        env:
+          WEBHOOK: ${{ secrets.DINGTALK_WEBHOOK }}
+          KEYWORD: ${{ secrets.DINGTALK_KEYWORD }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          [[ -n "$WEBHOOK" ]] || exit 0
+          text="${KEYWORD:-运维告警}：AIBJ Connect $TAG 发布到 aibj.me 失败。latest.json 最后写入，未写入时用户不会收到更新。请查看 $RUN_URL"
+          python3 -c 'import json,sys; print(json.dumps({"msgtype":"text","text":{"content":sys.argv[1]}}))' "$text" |
+            curl -fsS -H 'Content-Type: application/json' --data-binary @- "$WEBHOOK"

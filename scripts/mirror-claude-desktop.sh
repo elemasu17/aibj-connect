@@ -87,10 +87,22 @@ put() { # key file content-type
   [[ "$size" == "$(stat -f %z "$2")" ]] || { echo "Uploaded size mismatch for $1: $size" >&2; exit 1; }
   echo "Uploaded $1 ($size bytes)" >&2
 }
+# The mirror keeps only the latest release: claude-desktop/<platform>/<file>.
+# Anthropic's file names carry a content hash, so a new release lands beside
+# the old one and the old one is removed after latest.json points away from it.
 for pair in "${files[@]}"; do
   platform="${pair%%=*}"; file="${pair#*=}"
   case "$file" in *.dmg) type=application/x-apple-diskimage ;; *) type=application/msix ;; esac
-  put "claude-desktop/$version/${platform//\//-}/$file" "$work/$version/${platform//\//-}/$file" "$type"
+  put "claude-desktop/${platform//\//-}/$file" "$work/$version/${platform//\//-}/$file" "$type"
 done
 # Publish the index last so clients never see a version before its files.
 put claude-desktop/latest.json "$work/latest.json" 'application/json; charset=utf-8'
+keep=(claude-desktop/latest.json)
+for pair in "${files[@]}"; do platform="${pair%%=*}"; keep+=("claude-desktop/${platform//\//-}/${pair#*=}"); done
+aws s3api list-objects-v2 --bucket "$bucket" --prefix claude-desktop/ --endpoint-url "$endpoint" --query 'Contents[].Key' --output text |
+  tr '\t' '\n' | while read -r key; do
+    [[ -n "$key" && "$key" != None ]] || continue
+    for k in "${keep[@]}"; do [[ "$key" == "$k" ]] && continue 2; done
+    aws s3 rm "s3://$bucket/$key" --endpoint-url "$endpoint" --only-show-errors
+    echo "Removed old $key" >&2
+  done
