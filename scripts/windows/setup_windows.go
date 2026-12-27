@@ -69,6 +69,7 @@ func prepare(ctx context.Context, path string, send func(setupUpdate)) error {
 
 func setText(handle uintptr, text string) {
 	user32.NewProc("SetWindowTextW").Call(handle, ptr(wide(text)))
+	user32.NewProc("InvalidateRect").Call(handle, 0, 1) // owner-drawn buttons repaint their new title
 }
 
 func startSetup(hwnd uintptr) {
