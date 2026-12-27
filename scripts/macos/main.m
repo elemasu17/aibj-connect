@@ -77,11 +77,38 @@ static NSTextField *label(NSString *text, NSFont *font, NSColor *color, NSRect f
     return field;
 }
 
-@interface Launcher : NSObject <NSApplicationDelegate>
+static NSDictionary *jsonObject(NSString *text) {
+    NSData *data = [text dataUsingEncoding:NSUTF8StringEncoding];
+    id value = data ? [NSJSONSerialization JSONObjectWithData:data options:0 error:nil] : nil;
+    return [value isKindOfClass:NSDictionary.class] ? value : nil;
+}
+
+// update-apply writes "percent<TAB>text" lines; anything else is an error.
+static BOOL parseProgress(NSString *line, NSInteger *percent, NSString **text) {
+    NSRange tab = [line rangeOfString:@"\t"];
+    if (tab.location == NSNotFound || tab.location == 0 || tab.location > 3) return NO;
+    NSScanner *scanner = [NSScanner scannerWithString:[line substringToIndex:tab.location]];
+    NSInteger n;
+    if (![scanner scanInteger:&n] || !scanner.atEnd || n < 0 || n > 100) return NO;
+    *percent = n;
+    *text = [line substringFromIndex:NSMaxRange(tab)];
+    return YES;
+}
+
+static NSNumber *fileNumber(NSString *path) {
+    return path ? [NSFileManager.defaultManager attributesOfItemAtPath:path error:nil][NSFileSystemFileNumber] : nil;
+}
+
+@interface Launcher : NSObject <NSApplicationDelegate, NSWindowDelegate>
 @property(strong) NSWindow *window;
 @property(strong) NSTextField *status;
 @property(copy) BOOL (^openBrowser)(NSURL *);
 @property BOOL updating;
+@property BOOL applying;
+@property BOOL quitConfirmed;
+@property(strong) NSProgressIndicator *progress;
+@property(strong) NSNumber *launchedBundle;
+@property(strong) NSDate *waitDeadline;
 @property BOOL refreshing;
 @property(strong) NSTextField *balanceCaption;
 @property(strong) NSTextField *balanceValue;
@@ -197,6 +224,11 @@ static NSString *safeURL(id value) {
 }
 
 - (void)runHelper:(NSArray<NSString *> *)args done:(void (^)(int status, NSString *out, NSString *err))done {
+    [self runHelper:args line:nil done:done];
+}
+
+// line receives each stderr line on the main thread while the helper runs.
+- (void)runHelper:(NSArray<NSString *> *)args line:(void (^)(NSString *))line done:(void (^)(int status, NSString *out, NSString *err))done {
     NSString *helper = [self helperPath];
     if (!helper) { done(-1, @"", @"找不到助手程序"); return; }
     dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{
@@ -208,10 +240,21 @@ static NSString *safeURL(id value) {
         task.standardError = errPipe;
         NSError *error = nil;
         int status = -1;
-        NSData *outData = [NSData data], *errData = [NSData data];
+        NSData *outData = [NSData data];
+        NSMutableData *errData = [NSMutableData data];
         if ([task launchAndReturnError:&error]) {
+            NSUInteger start = 0;
+            for (NSData *chunk; (chunk = [errPipe.fileHandleForReading availableData]).length; ) {
+                [errData appendData:chunk];
+                const char *bytes = errData.bytes;
+                for (NSUInteger i = start; line && i < errData.length; i++) {
+                    if (bytes[i] != '\n') continue;
+                    NSString *text = [[NSString alloc] initWithBytes:bytes + start length:i - start encoding:NSUTF8StringEncoding];
+                    start = i + 1;
+                    if (text) dispatch_async(dispatch_get_main_queue(), ^{ line(text); });
+                }
+            }
             outData = [outPipe.fileHandleForReading readDataToEndOfFile];
-            errData = [errPipe.fileHandleForReading readDataToEndOfFile];
             [task waitUntilExit];
             status = task.terminationStatus;
         }
@@ -233,52 +276,151 @@ static NSString *safeURL(id value) {
     return url ? ((__bridge_transfer NSURL *)url).path : nil;
 }
 
+// The helper puts the new app in place last, so a different bundle at the
+// launch path means an update finished, perhaps one an earlier window started.
+- (BOOL)launcherReplaced {
+    NSNumber *now = fileNumber([self appPath]);
+    return self.launchedBundle && now && ![now isEqual:self.launchedBundle];
+}
+
 - (void)checkForUpdate {
     NSString *app = [self appPath];
     if (!app) return;
     [self runHelper:@[@"update-check", app] done:^(int status, NSString *out, NSString *err) {
-        NSDictionary *info = status == 0 ? [NSJSONSerialization JSONObjectWithData:[out dataUsingEncoding:NSUTF8StringEncoding] options:0 error:nil] : nil;
-        NSString *version = [info isKindOfClass:NSDictionary.class] ? info[@"version"] : nil;
-        if (![version isKindOfClass:NSString.class] || version.length == 0) return;
-        NSString *notes = [info[@"notes"] isKindOfClass:NSString.class] ? info[@"notes"] : @"";
-        NSAlert *alert = [[NSAlert alloc] init];
-        alert.messageText = [NSString stringWithFormat:@"发现新版本 %@", version];
-        alert.informativeText = [(notes.length ? [notes stringByAppendingString:@"\n\n"] : @"")
-            stringByAppendingString:@"更新约需一分钟，完成后助手会自动重新打开。原有配置和登录不受影响。"];
-        [alert addButtonWithTitle:@"现在更新"];
-        [alert addButtonWithTitle:@"以后再说"];
-        [alert beginSheetModalForWindow:self.window completionHandler:^(NSModalResponse response) {
-            if (response != NSAlertFirstButtonReturn) {
-                self.status.stringValue = @"已跳过更新，下次打开助手时会再提示。";
-                return;
-            }
-            [self applyUpdate:version];
-        }];
+        NSDictionary *info = status == 0 ? jsonObject(out) : nil;
+        if ([info[@"updating"] isEqual:@YES]) {
+            [self waitForEarlierUpdate];
+            return;
+        }
+        [self offerUpdate:info];
     }];
+}
+
+- (void)offerUpdate:(NSDictionary *)info {
+    NSString *version = info[@"version"];
+    if (self.updating || ![version isKindOfClass:NSString.class] || version.length == 0) return;
+    NSString *notes = [info[@"notes"] isKindOfClass:NSString.class] ? info[@"notes"] : @"";
+    NSAlert *alert = [[NSAlert alloc] init];
+    alert.messageText = [NSString stringWithFormat:@"发现新版本 %@", version];
+    alert.informativeText = [(notes.length ? [notes stringByAppendingString:@"\n\n"] : @"")
+        stringByAppendingString:@"更新约需一分钟，请保持窗口打开，完成后助手会自动重新打开。原有配置和登录不受影响。"];
+    [alert addButtonWithTitle:@"现在更新"];
+    [alert addButtonWithTitle:@"以后再说"];
+    [alert beginSheetModalForWindow:self.window completionHandler:^(NSModalResponse response) {
+        if (response != NSAlertFirstButtonReturn) {
+            self.status.stringValue = @"已跳过更新，下次打开助手时会再提示。";
+            return;
+        }
+        [self applyUpdate:version];
+    }];
+}
+
+// An update from a window that was closed keeps running. Wait for it and
+// open the new app, instead of offering the same update a second time.
+- (void)waitForEarlierUpdate {
+    self.updating = YES;
+    self.status.stringValue = @"上一次更新还在进行，完成后助手会自动重新打开…";
+    self.waitDeadline = [NSDate dateWithTimeIntervalSinceNow:25 * 60];
+    [self pollEarlierUpdate];
+}
+
+- (void)pollEarlierUpdate {
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 3 * NSEC_PER_SEC), dispatch_get_main_queue(), ^{
+        if ([self launcherReplaced]) { [self relaunch:[self appPath]]; return; }
+        if (self.waitDeadline.timeIntervalSinceNow < 0) {
+            self.updating = NO;
+            self.status.stringValue = @"上一次更新没有完成，仍在使用当前版本。";
+            return;
+        }
+        [self runHelper:@[@"update-check", [self appPath]] done:^(int status, NSString *out, NSString *err) {
+            NSDictionary *info = status == 0 ? jsonObject(out) : nil;
+            if ([self launcherReplaced]) { [self relaunch:[self appPath]]; return; }
+            if ([info[@"updating"] isEqual:@YES] || status < 0) { [self pollEarlierUpdate]; return; }
+            self.updating = NO;
+            self.status.stringValue = @"上一次更新没有完成，仍在使用当前版本。";
+            [self offerUpdate:info];
+        }];
+    });
+}
+
+- (void)showProgressLine:(NSString *)line {
+    NSInteger percent;
+    NSString *text;
+    if (!self.applying || !parseProgress(line, &percent, &text)) return;
+    self.status.stringValue = text;
+    self.progress.doubleValue = percent;
+    self.progress.hidden = NO;
 }
 
 - (void)applyUpdate:(NSString *)version {
     self.updating = YES;
+    self.applying = YES;
     self.status.stringValue = [NSString stringWithFormat:@"正在更新到 %@，请稍候…", version];
-    [self runHelper:@[@"update-apply", [self appPath] ?: NSBundle.mainBundle.bundlePath] done:^(int status, NSString *out, NSString *err) {
+    self.progress.doubleValue = 0;
+    self.progress.hidden = NO;
+    [self runHelper:@[@"update-apply", [self appPath] ?: NSBundle.mainBundle.bundlePath] line:^(NSString *line) {
+        [self showProgressLine:line];
+    } done:^(int status, NSString *out, NSString *err) {
         self.updating = NO;
+        self.applying = NO;
+        self.progress.hidden = YES;
         NSString *path = [out stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
-        if (status != 0 || path.length == 0) {
-            NSString *reason = [[err stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet]
-                componentsSeparatedByString:@"\n"].lastObject ?: @"";
-            self.status.stringValue = [@"更新未完成，仍在使用当前版本。" stringByAppendingString:reason];
-            return;
+        if (status == 0 && path.length) { [self relaunch:path]; return; }
+        if ([self launcherReplaced]) { [self relaunch:[self appPath]]; return; }
+        NSString *reason = @"";
+        for (NSString *line in [err componentsSeparatedByString:@"\n"].reverseObjectEnumerator) {
+            NSInteger percent;
+            NSString *text;
+            NSString *trimmed = [line stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceCharacterSet];
+            if (trimmed.length && !parseProgress(trimmed, &percent, &text)) { reason = trimmed; break; }
         }
-        NSWorkspaceOpenConfiguration *config = [NSWorkspaceOpenConfiguration configuration];
-        config.createsNewApplicationInstance = YES;
-        [NSWorkspace.sharedWorkspace openApplicationAtURL:[NSURL fileURLWithPath:path] configuration:config
-            completionHandler:^(NSRunningApplication *app, NSError *error) {
-                dispatch_async(dispatch_get_main_queue(), ^{
-                    if (error) { self.status.stringValue = @"已更新，请重新打开 AIBJ Connect。"; return; }
-                    [NSApp terminate:nil];
-                });
-            }];
+        self.status.stringValue = [@"更新未完成，仍在使用当前版本。" stringByAppendingString:reason];
     }];
+}
+
+- (void)relaunch:(NSString *)path {
+    NSWorkspaceOpenConfiguration *config = [NSWorkspaceOpenConfiguration configuration];
+    config.createsNewApplicationInstance = YES;
+    [NSWorkspace.sharedWorkspace openApplicationAtURL:[NSURL fileURLWithPath:path] configuration:config
+        completionHandler:^(NSRunningApplication *app, NSError *error) {
+            dispatch_async(dispatch_get_main_queue(), ^{
+                if (error) {
+                    self.updating = NO;
+                    self.status.stringValue = @"已更新，请重新打开 AIBJ Connect。";
+                    return;
+                }
+                self.quitConfirmed = YES;
+                [NSApp terminate:nil];
+            });
+        }];
+}
+
+// Closing during an update does not stop the helper; the next window waits
+// for it. Ask first so nobody closes the window thinking nothing happened.
+- (void)confirmQuit {
+    if (self.window.attachedSheet) return;
+    NSAlert *alert = [[NSAlert alloc] init];
+    alert.messageText = @"助手正在更新";
+    alert.informativeText = @"关闭窗口不会中断更新，完成后重新打开助手即可使用新版本。";
+    [alert addButtonWithTitle:@"继续等待"];
+    [alert addButtonWithTitle:@"仍要关闭"];
+    [alert beginSheetModalForWindow:self.window completionHandler:^(NSModalResponse response) {
+        if (response != NSAlertSecondButtonReturn) return;
+        self.quitConfirmed = YES;
+        [NSApp terminate:nil];
+    }];
+}
+
+- (BOOL)windowShouldClose:(NSWindow *)sender {
+    if (!self.applying || self.quitConfirmed) return YES;
+    [self confirmQuit];
+    return NO;
+}
+
+- (NSApplicationTerminateReply)applicationShouldTerminate:(NSApplication *)sender {
+    if (!self.applying || self.quitConfirmed) return NSTerminateNow;
+    [self confirmQuit];
+    return NSTerminateCancel;
 }
 
 - (void)runAction:(NSButton *)sender {
@@ -335,6 +477,8 @@ static NSString *safeURL(id value) {
     self.window.titlebarAppearsTransparent = YES;
     self.window.titleVisibility = NSWindowTitleHidden;
     self.window.movableByWindowBackground = YES;
+    self.window.delegate = self;
+    self.launchedBundle = fileNumber([self appPath]);
     Backdrop *root = [[Backdrop alloc] initWithFrame:NSMakeRect(0, 0, 520, 448)];
     self.window.contentView = root;
 
@@ -404,6 +548,14 @@ static NSString *safeURL(id value) {
     self.status.textColor = NSColor.secondaryLabelColor;
     self.status.frame = NSMakeRect(24, 12, 472, 34);
     [root addSubview:self.status];
+    self.progress = [[NSProgressIndicator alloc] initWithFrame:NSMakeRect(24, 4, 472, 6)];
+    self.progress.style = NSProgressIndicatorStyleBar;
+    self.progress.controlSize = NSControlSizeSmall;
+    self.progress.indeterminate = NO;
+    self.progress.minValue = 0;
+    self.progress.maxValue = 100;
+    self.progress.hidden = YES;
+    [root addSubview:self.progress];
     [self.window center];
     [self.window makeKeyAndOrderFront:nil];
     [NSApp activateIgnoringOtherApps:YES];
@@ -420,6 +572,16 @@ static NSString *safeURL(id value) {
             ![self.accountNote.stringValue isEqualToString:@"ab***@qq.com"]) exit(4);
         if (![safeURL(@"javascript:alert(1)") isEqualToString:defaultRedeemURL]) exit(4);
         if (![versionText hasPrefix:@"v"] || versionLabel.fittingSize.width > NSWidth(versionLabel.frame) + 1) exit(4);
+        // Update progress reaches the status line and the bar; errors do not.
+        NSInteger percent;
+        NSString *text;
+        if (parseProgress(@"更新包校验失败", &percent, &text) || parseProgress(@"101\tx", &percent, &text)) exit(6);
+        self.applying = YES;
+        [self showProgressLine:@"37\t正在下载 v9.9.9… 37%"];
+        BOOL shown = [self.status.stringValue isEqualToString:@"正在下载 v9.9.9… 37%"] && self.progress.doubleValue == 37 && !self.progress.hidden;
+        self.applying = NO;
+        self.progress.hidden = YES;
+        if (!shown || ![self windowShouldClose:self.window] || !self.launchedBundle || [self launcherReplaced]) exit(6);
         // Nothing may overlap, spill out of its card, or truncate its title.
         NSMutableArray<NSView *> *groups = [NSMutableArray arrayWithObject:root];
         [groups addObjectsFromArray:cards];
