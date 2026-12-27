@@ -101,8 +101,9 @@ func profileConflict(root table, id string) bool {
 	return selected["model_providers"] != nil && (providers == nil || providers[id] != nil)
 }
 
-const profileHelp = "旧版默认 profile 可能覆盖提供方或认证。请先备份并核对 profile 选择及其提供方，再运行「安装并配置」。"
-const duplicateHelp = "已有同名 aibj-connect 提供方，无法确认归属。请先备份并核对，保留手工配置或自行迁移同名定义及引用后再运行「安装并配置」。"
+const profileHelp = "当前选用的 profile 会覆盖提供方或认证。确认后会取消选用该 profile（profile 本身保留）并切换到助手提供方，原配置已在撤销记录中备份。"
+const duplicateHelp = "已有旧的 aibj-connect 提供方定义。确认后会用助手的定义替换它，原配置已在撤销记录中备份。"
+const divergedHelp = "配置在上次接入后被修改或删除过。确认后会先备份当前配置和旧的撤销记录，再重新接入。"
 
 func providerIssue(root table, helper, account string) string {
 	p := subtable(subtable(root, "model_providers"), providerID)
@@ -175,13 +176,13 @@ func (s configSnapshot) assess(config string, v vault) (assessment, error) {
 	if toml.Unmarshal(s.src, &root) != nil {
 		return assessment{}, errors.New("现有 config.toml 无法解析，请检查用户配置")
 	}
-	base, err := s.original()
-	if err != nil {
-		return assessment{conflict, err.Error()}, nil
+	if s.diverged() {
+		return assessment{repair, divergedHelp}, nil
 	}
+	base := s.original()
 	id := selectedProvider(root)
 	if profileConflict(root, id) {
-		return assessment{conflict, profileHelp}, nil
+		return assessment{repair, profileHelp}, nil
 	}
 	// Check the file we would start from on repair, including providers or
 	// profiles that would become active only after switching model_provider.
@@ -200,11 +201,11 @@ func (s configSnapshot) assess(config string, v vault) (assessment, error) {
 	if original["model_providers"] != nil && subtable(original, "model_providers") == nil {
 		return assessment{conflict, "提供方列表格式异常，请检查 config.toml 后重试。"}, nil
 	}
-	if subtable(original, "model_providers")[providerID] != nil {
-		return assessment{conflict, duplicateHelp}, nil
+	if subtable(original, "model_providers")[providerID] != nil && !s.found {
+		return assessment{repair, duplicateHelp}, nil
 	}
 	if profileConflict(original, providerID) {
-		return assessment{conflict, profileHelp}, nil
+		return assessment{repair, profileHelp}, nil
 	}
 
 	provider := subtable(subtable(root, "model_providers"), id)

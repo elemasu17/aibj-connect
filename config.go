@@ -6,8 +6,10 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
+	"time"
 
 	toml "github.com/pelletier/go-toml/v2"
 	"github.com/pelletier/go-toml/v2/unstable"
@@ -77,15 +79,31 @@ func newConfig(src []byte, model, helper, account string) ([]byte, error) {
 	if e := toml.Unmarshal(src, &existing); e != nil {
 		return nil, errors.New("现有 config.toml 无法解析")
 	}
-	if providers, ok := existing["model_providers"].(map[string]any); ok {
-		if _, exists := providers[providerID]; exists {
+	out := bytes.Clone(src)
+	if providers, ok := existing["model_providers"].(map[string]any); ok && providers[providerID] != nil {
+		// The caller has the original bytes in the undo record or a backup.
+		// Replace an older or hand-edited aibj-connect definition with ours.
+		var e error
+		if out, e = dropProviderTables(out); e != nil {
+			return nil, e
+		}
+		var left map[string]any
+		if toml.Unmarshal(out, &left) != nil {
+			return nil, errors.New("无法安全替换已有的 aibj-connect 提供方")
+		}
+		if providers, ok := left["model_providers"].(map[string]any); ok && providers[providerID] != nil {
 			return nil, errors.New(duplicateHelp)
 		}
 	}
 	var parser unstable.Parser
-	parser.Reset(src)
+	parser.Reset(out)
 	values := map[string]string{"model": model, "model_provider": providerID}
-	out := bytes.Clone(src)
+	blank := map[string]bool{"model": true, "model_provider": true}
+	// A selected legacy profile could override our provider. Deselect it; the
+	// profile itself stays in the file and in the backup.
+	if profileConflict(existing, providerID) {
+		blank["profile"] = true
+	}
 	for parser.NextExpression() {
 		expr := parser.Expression()
 		if expr.Kind == unstable.Table || expr.Kind == unstable.ArrayTable {
@@ -99,12 +117,12 @@ func newConfig(src []byte, model, helper, account string) ([]byte, error) {
 			continue
 		}
 		name := string(key.Node().Data)
-		if _, ok := values[name]; !ok {
+		if !blank[name] {
 			continue
 		}
 		// Blank the entire old expression while preserving comments, line endings and relative offsets.
 		value := expr.Value()
-		if value.Kind != unstable.String || value.Raw.Length == 0 {
+		if value.Kind != unstable.String && name != "profile" || value.Raw.Length == 0 {
 			return nil, errors.New("现有模型或 provider 字段不是标准 TOML 字符串")
 		}
 		begin := key.Node().Raw.Offset
@@ -157,6 +175,81 @@ func loadJournal(path string) (journal, bool, error) {
 	return j, true, nil
 }
 
+// dropProviderTables blanks every [model_providers.aibj-connect...] table,
+// keeping line breaks so the rest of the file and its comments stay in place.
+func dropProviderTables(src []byte) ([]byte, error) {
+	type section struct {
+		start int
+		ours  bool
+	}
+	var sections []section
+	var parser unstable.Parser
+	parser.Reset(src)
+	for parser.NextExpression() {
+		expr := parser.Expression()
+		if expr.Kind != unstable.Table && expr.Kind != unstable.ArrayTable {
+			continue
+		}
+		var parts []string
+		key := expr.Key()
+		offset := -1
+		for key.Next() {
+			if offset < 0 {
+				offset = int(key.Node().Raw.Offset)
+			}
+			parts = append(parts, string(key.Node().Data))
+		}
+		if offset < 0 || offset > len(src) {
+			return nil, errors.New("无法安全替换已有的 aibj-connect 提供方")
+		}
+		start := bytes.LastIndexByte(src[:offset], '\n') + 1
+		sections = append(sections, section{start, len(parts) >= 2 && parts[0] == "model_providers" && parts[1] == providerID})
+	}
+	if parser.Error() != nil {
+		return nil, errors.New("现有 config.toml 无法解析")
+	}
+	out := bytes.Clone(src)
+	for i, sec := range sections {
+		if !sec.ours {
+			continue
+		}
+		end := len(out)
+		if i+1 < len(sections) {
+			end = sections[i+1].start
+		}
+		for j := sec.start; j < end; j++ {
+			if out[j] != '\r' && out[j] != '\n' {
+				out[j] = ' '
+			}
+		}
+	}
+	return out, nil
+}
+
+// backupConfig copies the current config and undo record into a new folder
+// next to the undo record before the helper replaces either of them.
+func backupConfig(config, state string, src []byte, exists bool) (string, error) {
+	dir := filepath.Join(filepath.Dir(state), "backups", time.Now().UTC().Format("20060102T150405.000000000Z"))
+	if err := os.MkdirAll(dir, 0700); err != nil {
+		return "", err
+	}
+	if exists {
+		if err := os.WriteFile(filepath.Join(dir, filepath.Base(config)), src, 0600); err != nil {
+			return "", err
+		}
+	}
+	b, found, err := readOptional(state)
+	if err != nil {
+		return "", err
+	}
+	if found {
+		if err := os.WriteFile(filepath.Join(dir, filepath.Base(state)), b, 0600); err != nil {
+			return "", err
+		}
+	}
+	return dir, nil
+}
+
 func accountFor(config string) string {
 	return digest([]byte(filepath.Dir(config)))[:24]
 }
@@ -179,16 +272,24 @@ func readSnapshot(config, state string) (s configSnapshot, err error) {
 	return s, err
 }
 
-func (s configSnapshot) original() ([]byte, error) {
-	j := s.record
+// diverged reports that the config was edited or deleted outside the helper
+// after its last write, so the undo record no longer describes it.
+func (s configSnapshot) diverged() bool {
 	if !s.found {
-		return s.src, nil
+		return false
 	}
-	if d := digest(s.src); s.exists && (d == j.After || d == j.Previous) ||
-		s.exists == j.Existed && bytes.Equal(s.src, j.Before) {
-		return j.Before, nil
+	j := s.record
+	d := digest(s.src)
+	return !(s.exists && (d == j.After || d == j.Previous) || s.exists == j.Existed && bytes.Equal(s.src, j.Before))
+}
+
+// original is the config the next write starts from. After an outside change
+// that is the current file; the old record is kept in a backup instead.
+func (s configSnapshot) original() []byte {
+	if !s.found || s.diverged() {
+		return s.src
 	}
-	return nil, errors.New("配置已在助手之外修改，当前文件和撤销记录均已保留。请先备份并合并改动，恢复助手写入时的版本后再重试。")
+	return s.record.Before
 }
 
 func verifyAppliedConfig(config, state, model, helper string) error {
@@ -223,19 +324,17 @@ func (s configSnapshot) checkCurrent(config, state string) error {
 }
 
 func (s *configSnapshot) apply(config, state, model, helper string) error {
-	base, e := s.original()
-	if e != nil {
-		return e
-	}
+	base := s.original()
+	diverged := s.diverged()
 	j := s.record
-	if s.found && s.exists && digest(s.src) == j.After && verifyAppliedConfig(config, state, model, helper) == nil {
+	if s.found && !diverged && s.exists && digest(s.src) == j.After && verifyAppliedConfig(config, state, model, helper) == nil {
 		return s.checkCurrent(config, state)
 	}
 	result, e := newConfig(base, model, helper, accountFor(config))
 	if e != nil {
 		return e
 	}
-	if !s.found {
+	if !s.found || diverged {
 		j = journal{Before: s.src, Existed: s.exists}
 	} else if s.exists && digest(s.src) == j.After {
 		j.Previous = j.After
@@ -250,6 +349,13 @@ func (s *configSnapshot) apply(config, state, model, helper string) error {
 	}
 	if e = s.checkCurrent(config, state); e != nil {
 		return e
+	}
+	if diverged {
+		dir, e := backupConfig(config, state, s.src, s.exists)
+		if e != nil {
+			return fmt.Errorf("备份当前配置失败，未做修改：%w", e)
+		}
+		fmt.Fprintln(os.Stderr, "当前配置和旧的撤销记录已备份到 "+dir+"。")
 	}
 	if e = atomicFile(state, b); e != nil {
 		return e
@@ -274,17 +380,24 @@ func undoConfig(config, state string) error {
 	if e != nil {
 		return e
 	}
-	if digest(b) == j.After || exists && digest(b) == j.Previous {
+	ours := exists && (digest(b) == j.After || digest(b) == j.Previous)
+	untouched := exists == j.Existed && bytes.Equal(b, j.Before)
+	if !ours && !untouched {
+		dir, e := backupConfig(config, state, b, exists)
+		if e != nil {
+			return fmt.Errorf("备份当前配置失败，未做修改：%w", e)
+		}
+		fmt.Fprintln(os.Stderr, "配置在接入后被修改过，当前配置已备份到 "+dir+"，现恢复为接入前的版本。")
+	}
+	if !untouched {
 		if j.Existed {
 			e = atomicFile(config, j.Before)
-		} else {
-			e = os.Remove(config)
+		} else if e = os.Remove(config); os.IsNotExist(e) {
+			e = nil
 		}
 		if e != nil {
 			return e
 		}
-	} else if exists != j.Existed || digest(b) != digest(j.Before) {
-		return errors.New("配置在接入后发生变更；请先合并您的改动，撤销记录已保留")
 	}
 	return os.Remove(state)
 }
