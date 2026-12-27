@@ -3,7 +3,8 @@
 # mirror. Run on a Mac that can reach downloads.claude.ai:
 #   bash scripts/mirror-claude-desktop.sh <work-dir> [--upload]
 # Without --upload it only downloads, checks and writes latest.json.
-# Uploading uses `wrangler r2 object put` against the bucket behind aibj.me.
+# Uploading goes through the S3 API of the R2 bucket behind aibj.me. The
+# "Mirror Claude Desktop" workflow runs this daily when Anthropic ships a new version.
 set -euo pipefail
 [[ $# -ge 1 ]] || { echo 'Usage: mirror-claude-desktop.sh WORK_DIR [--upload]' >&2; exit 2; }
 work="$1"
