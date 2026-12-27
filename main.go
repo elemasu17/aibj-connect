@@ -226,6 +226,9 @@ func run() error {
 		})
 		return err
 	}
+	if action == "update-check" || action == "update-apply" {
+		return runUpdate(action, os.Args[2:])
+	}
 	if action == "claude-credential" {
 		if len(os.Args) != 3 {
 			return errors.New("仅用于 Claude Code 凭据助手")

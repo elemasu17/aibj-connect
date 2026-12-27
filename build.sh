@@ -27,6 +27,9 @@ sign_windows_file() {
   if [[ -n "${AIBJ_JSIGN_STOREPASS:+set}" ]]; then args+=(--storepass env:AIBJ_JSIGN_STOREPASS); fi
   jsign "${args[@]}" "$1"
 }
+release_tag="${AIBJ_RELEASE_TAG:-$(git describe --tags --exact-match HEAD 2>/dev/null || true)}"
+# Only tagged builds check aibj.me for updates; local builds leave the version empty.
+version_flag="-X main.buildVersion=$release_tag"
 for platform in darwin windows; do
   pkg="$stage/aibj-connect-$platform"
   mkdir -p "$pkg/bin" "$pkg/media" "$pkg/assets/brand"
@@ -39,7 +42,7 @@ for platform in darwin windows; do
   ext=''
   if [[ "$platform" == windows ]]; then ext='.exe'; fi
   for arch in amd64 arm64; do
-    CGO_ENABLED=0 GOOS="$platform" GOARCH="$arch" go build -mod=readonly -buildvcs=false -trimpath -ldflags='-s -w' -o "$pkg/bin/aibj-connect-$arch$ext" .
+    CGO_ENABLED=0 GOOS="$platform" GOARCH="$arch" go build -mod=readonly -buildvcs=false -trimpath -ldflags="-s -w $version_flag" -o "$pkg/bin/aibj-connect-$arch$ext" .
     if [[ "$platform" == windows ]]; then sign_windows_file "$pkg/bin/aibj-connect-$arch$ext"; fi
   done
   (cd "$pkg" && /usr/bin/shasum -a 256 bin/* > SHA256SUMS)
@@ -74,7 +77,6 @@ for platform in darwin windows; do
   (cd "$stage" && find "aibj-connect-$platform" -exec touch -t 202601010000 {} + &&
     find "aibj-connect-$platform" -print | sort | /usr/bin/zip -Xq "$archive" -@)
 done
-release_tag="${AIBJ_RELEASE_TAG:-$(git describe --tags --exact-match HEAD 2>/dev/null || true)}"
 bash scripts/render-bootstraps.sh "${release_tag:---local}" "$stage" "$stage"
 sign_windows_file "$stage/install-windows.ps1"
 (cd "$stage" && /usr/bin/shasum -a 256 aibj-connect-{darwin,windows}.zip install-macos.sh install-windows.ps1 > SHA256SUMS)

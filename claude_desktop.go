@@ -35,8 +35,8 @@ var claudeSources = []struct {
 	source claudeSource
 	label  string
 }{
-	{claudeFromMirror, "AIBJ 国内镜像（推荐，速度较快）"},
-	{claudeFromOfficial, "Claude 官网（需要能访问 claude.ai 的网络）"},
+	{claudeFromMirror, "AIBJ 镜像（推荐，国内可访问）"},
+	{claudeFromOfficial, "Claude 官网（需能访问 claude.ai，自备梯子）"},
 }
 
 func parseClaudeSource(s string) (claudeSource, error) {
@@ -111,33 +111,33 @@ func latestClaudeDesktop(ctx context.Context, transport http.RoundTripper, sourc
 	if source == claudeFromOfficial {
 		res, err := get(claudeOfficialAPI + platform + "/latest/redirect")
 		if err != nil {
-			return claudeDesktopRelease{}, fmt.Errorf("无法连接 Claude 官网：%w。可改选 AIBJ 国内镜像", err)
+			return claudeDesktopRelease{}, fmt.Errorf("无法连接 Claude 官网：%w。可改选 AIBJ 镜像", err)
 		}
 		res.Body.Close()
 		if res.StatusCode < 300 || res.StatusCode > 308 {
-			return claudeDesktopRelease{}, fmt.Errorf("Claude 官网返回 HTTP %d。可改选 AIBJ 国内镜像", res.StatusCode)
+			return claudeDesktopRelease{}, fmt.Errorf("Claude 官网返回 HTTP %d。可改选 AIBJ 镜像", res.StatusCode)
 		}
 		return officialClaudeLink(platform, res.Header.Get("Location"))
 	}
 	res, err := get(claudeMirrorIndex)
 	if err != nil {
-		return claudeDesktopRelease{}, fmt.Errorf("无法连接 AIBJ 国内镜像：%w", err)
+		return claudeDesktopRelease{}, fmt.Errorf("无法连接 AIBJ 镜像：%w", err)
 	}
 	defer res.Body.Close()
 	if res.StatusCode != http.StatusOK {
-		return claudeDesktopRelease{}, fmt.Errorf("AIBJ 国内镜像返回 HTTP %d。可改选 Claude 官网", res.StatusCode)
+		return claudeDesktopRelease{}, fmt.Errorf("AIBJ 镜像返回 HTTP %d。可改选 Claude 官网", res.StatusCode)
 	}
 	var index mirrorIndex
 	if json.NewDecoder(io.LimitReader(res.Body, 64<<10)).Decode(&index) != nil || !claudeDesktopVersion.MatchString(index.Version) {
-		return claudeDesktopRelease{}, errors.New("AIBJ 国内镜像的版本信息无效")
+		return claudeDesktopRelease{}, errors.New("AIBJ 镜像的版本信息无效")
 	}
 	file := index.Files[platform]
 	if !claudeDesktopFile.MatchString(file) || path.Ext(file) != "."+strings.Split(platform, "/")[2] {
-		return claudeDesktopRelease{}, errors.New("AIBJ 国内镜像暂无此系统的安装包。可改选 Claude 官网")
+		return claudeDesktopRelease{}, errors.New("AIBJ 镜像暂无此系统的安装包。可改选 Claude 官网")
 	}
 	sum := strings.ToLower(index.SHA256[platform])
 	if len(sum) != 64 || strings.Trim(sum, "0123456789abcdef") != "" {
-		return claudeDesktopRelease{}, errors.New("AIBJ 国内镜像缺少安装包校验值")
+		return claudeDesktopRelease{}, errors.New("AIBJ 镜像缺少安装包校验值")
 	}
-	return claudeDesktopRelease{index.Version, claudeMirrorBase + index.Version + "/" + strings.ReplaceAll(platform, "/", "-") + "/" + file, "AIBJ 国内镜像", sum}, nil
+	return claudeDesktopRelease{index.Version, claudeMirrorBase + strings.ReplaceAll(platform, "/", "-") + "/" + file, "AIBJ 镜像", sum}, nil
 }

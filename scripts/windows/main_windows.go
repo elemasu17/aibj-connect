@@ -38,6 +38,7 @@ var (
 	font           uintptr
 	status         uintptr
 	manifestDigest string
+	launcherPath   string
 	openBrowser    = func(url string) error {
 		return windows.ShellExecute(0, wide("open"), wide(url), nil, nil, windows.SW_SHOWNORMAL)
 	}
@@ -82,7 +83,8 @@ func control(parent uintptr, class, title string, style, x, y, w, h, id uintptr)
 }
 func run(action string, open func(string, string) error) error {
 	switch action {
-	case "gui-connect", "gui-test", "gui-undo", "gui-claude-desktop-connect", "gui-claude-desktop-test", "gui-claude-desktop-undo":
+	case "gui-connect", "gui-test", "gui-undo", "gui-claude-desktop-connect", "gui-claude-desktop-test", "gui-claude-desktop-undo",
+		"update-check", "update-apply":
 	default:
 		return errors.New("未知操作。")
 	}
@@ -160,8 +162,19 @@ func windowProc(hwnd uintptr, event uint32, w, l uintptr) uintptr {
 		default:
 		}
 		return 0
+	case wmUpdate:
+		select {
+		case r := <-updateQueue:
+			handleUpdate(hwnd, r, launcherPath)
+		default:
+		}
+		return 0
 	case 0x111: // WM_COMMAND
 		id := int(w & 0xffff)
+		if updating {
+			message(hwnd, "正在更新助手，请稍候。")
+			return 0
+		}
 		if id == 1 {
 			startSetup(hwnd)
 			return 0
@@ -210,6 +223,7 @@ func main() {
 		os.Exit(1)
 	}
 	moduleDir = filepath.Dir(exe)
+	launcherPath = exe
 	instance, _, _ = kernel32.NewProc("GetModuleHandleW").Call(0)
 	cursor, _, _ := user32.NewProc("LoadCursorW").Call(0, 32512)
 	font, _, _ = gdi32.NewProc("GetStockObject").Call(17)
@@ -250,7 +264,7 @@ func main() {
 			setupButton = button
 		}
 	}
-	status = control(hwnd, "STATIC", "未安装 ChatGPT 或 Claude 时，助手会下载官方安装包。Claude 可选国内镜像。", 0, 24, 220, 445, 38, 0)
+	status = control(hwnd, "STATIC", "未安装 ChatGPT 或 Claude 时，助手会下载官方安装包。Claude 可选 AIBJ 镜像。", 0, 24, 220, 445, 38, 0)
 	windows.NewLazySystemDLL("comctl32.dll").NewProc("InitCommonControls").Call()
 	progressBar = control(hwnd, "msctls_progress32", "", 1, 24, 260, 442, 12, 0)
 	user32.NewProc("ShowWindow").Call(progressBar, 0)
@@ -289,6 +303,7 @@ func main() {
 		}
 		return
 	}
+	checkForUpdate(hwnd, launcherPath)
 	var m msg
 	for {
 		ret, _, _ := user32.NewProc("GetMessageW").Call(uintptr(unsafe.Pointer(&m)), 0, 0, 0)
