@@ -71,10 +71,22 @@ with open(os.path.join(work, "latest.json"), "w") as f:
 EOF
 cat "$work/latest.json"
 [[ "$upload" == --upload ]] || { echo "Checked. Rerun with --upload to publish to R2 bucket $bucket." >&2; exit 0; }
+# wrangler stops at 300 MiB, so upload through R2's S3 API, which splits large
+# files into parts. Needs an R2 API token limited to this bucket:
+#   CLOUDFLARE_ACCOUNT_ID, AWS_ACCESS_KEY_ID, AWS_SECRET_ACCESS_KEY
+: "${CLOUDFLARE_ACCOUNT_ID:?set CLOUDFLARE_ACCOUNT_ID}" "${AWS_ACCESS_KEY_ID:?set AWS_ACCESS_KEY_ID from the R2 API token}" "${AWS_SECRET_ACCESS_KEY:?set AWS_SECRET_ACCESS_KEY from the R2 API token}"
+export AWS_DEFAULT_REGION=auto AWS_REQUEST_CHECKSUM_CALCULATION=when_required AWS_RESPONSE_CHECKSUM_VALIDATION=when_required
+endpoint="https://$CLOUDFLARE_ACCOUNT_ID.r2.cloudflarestorage.com"
+put() { # key file content-type
+  aws s3 cp "$2" "s3://$bucket/$1" --endpoint-url "$endpoint" --content-type "$3" --only-show-errors
+  size="$(aws s3api head-object --bucket "$bucket" --key "$1" --endpoint-url "$endpoint" --query ContentLength --output text)"
+  [[ "$size" == "$(stat -f %z "$2")" ]] || { echo "Uploaded size mismatch for $1: $size" >&2; exit 1; }
+  echo "Uploaded $1 ($size bytes)" >&2
+}
 for pair in "${files[@]}"; do
   platform="${pair%%=*}"; file="${pair#*=}"
-  key="claude-desktop/$version/${platform//\//-}/$file"
-  wrangler r2 object put "$bucket/$key" --remote --file "$work/$version/${platform//\//-}/$file"
+  case "$file" in *.dmg) type=application/x-apple-diskimage ;; *) type=application/msix ;; esac
+  put "claude-desktop/$version/${platform//\//-}/$file" "$work/$version/${platform//\//-}/$file" "$type"
 done
 # Publish the index last so clients never see a version before its files.
-wrangler r2 object put "$bucket/claude-desktop/latest.json" --remote --file "$work/latest.json" --content-type 'application/json; charset=utf-8'
+put claude-desktop/latest.json "$work/latest.json" 'application/json; charset=utf-8'
