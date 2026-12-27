@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -69,7 +70,7 @@ func TestManagedRoute(t *testing.T) {
 		{"selected override", func(r, p, a table) {
 			r["profile"] = "old"
 			r["profiles"] = table{"old": table{"model_providers": table{providerID: table{"env_key": "other"}}}}
-		}, nil, conflict},
+		}, nil, repair},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			var root table
@@ -265,7 +266,106 @@ func TestGatewayTestStopsAfterEditAtRestart(t *testing.T) {
 	if err == nil || !strings.Contains(err.Error(), "未发送测试请求") {
 		t.Fatal(err)
 	}
-	if err := undoConfig(config, state); err == nil {
-		t.Fatal("undo overwrote a user edit")
+	if err := undoConfig(config, state); err != nil {
+		t.Fatal(err)
+	}
+	if got := backedUp(t, state, "config.toml"); string(got) != "# user edit\n" {
+		t.Fatal("undo lost a user edit")
+	}
+}
+
+// backedUp returns the newest backup of name written next to the undo record.
+func backedUp(t *testing.T, state, name string) []byte {
+	t.Helper()
+	dirs, err := filepath.Glob(filepath.Join(filepath.Dir(state), "backups", "*"))
+	if err != nil || len(dirs) == 0 {
+		t.Fatal("no backup", err)
+	}
+	slices.Sort(dirs)
+	b, err := os.ReadFile(filepath.Join(dirs[len(dirs)-1], name))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return b
+}
+
+// Deleting the whole config folder, or editing the file by hand, must not
+// block setup. The helper backs up what is there and connects again.
+func TestReconnectAfterOutsideChange(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		change func(config string) error
+		want   string
+	}{
+		{"deleted", func(config string) error { return os.RemoveAll(filepath.Dir(config)) }, ""},
+		{"edited", func(config string) error { return os.WriteFile(config, []byte("model='mine'\n# note\n"), 0600) }, "# note"},
+		{"old provider kept", func(config string) error {
+			return os.WriteFile(config, []byte("model_provider='aibj-connect'\n[model_providers.aibj-connect]\nname='old'\nenv_key='X'\n[tools]\nflag=true\n"), 0600)
+		}, "flag=true"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			d := t.TempDir()
+			config, state := filepath.Join(d, "codex", "config.toml"), filepath.Join(d, "data", "undo.json")
+			for _, p := range []string{config, state} {
+				if err := os.MkdirAll(filepath.Dir(p), 0700); err != nil {
+					t.Fatal(err)
+				}
+			}
+			exe, err := os.Executable()
+			if err != nil {
+				t.Fatal(err)
+			}
+			// The user had a config before the first connect.
+			if err := os.WriteFile(config, []byte("model='gpt'\n"), 0600); err != nil {
+				t.Fatal(err)
+			}
+			if err := applyConfig(config, state, "available", exe); err != nil {
+				t.Fatal(err)
+			}
+			oldRecord, err := os.ReadFile(state)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := tc.change(config); err != nil {
+				t.Fatal(err)
+			}
+			before, existed, _ := readOptional(config)
+			v := &memoryVault{p: pairing{Key: "synthetic-sensitive", Source: "key"}}
+			s, err := readSnapshot(config, state)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if a, err := s.assess(config, v); err != nil || a.status != repair || !a.canConnect(true) {
+				t.Fatalf("not repairable: %+v %v", a, err)
+			}
+			r := mockRelay(t, func(w http.ResponseWriter, q *http.Request) { fmt.Fprint(w, `{"data":[{"id":"available"}]}`) })
+			err = setupGateway(context.Background(), "connect", config, state, setupOptions{yes: true, reconfigure: true}, nil, r, v)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := verifyAppliedConfig(config, state, "available", exe); err != nil {
+				t.Fatal(err)
+			}
+			if got := backedUp(t, state, "undo.json"); !bytes.Equal(got, oldRecord) {
+				t.Fatal("old undo record not backed up")
+			}
+			if existed {
+				if got := backedUp(t, state, "config.toml"); !bytes.Equal(got, before) {
+					t.Fatal("current config not backed up")
+				}
+			}
+			now, _ := os.ReadFile(config)
+			if tc.want != "" && !bytes.Contains(now, []byte(tc.want)) {
+				t.Fatal("unrelated settings lost")
+			}
+			// Undo returns to the state found before this reconnect.
+			if err := undoConfig(config, state); err != nil {
+				t.Fatal(err)
+			}
+			after, exists, _ := readOptional(config)
+			if exists != existed || !bytes.Equal(after, before) {
+				t.Fatal("undo did not restore the pre-reconnect config")
+			}
+		})
 	}
 }

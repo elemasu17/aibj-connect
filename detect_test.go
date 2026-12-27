@@ -32,15 +32,15 @@ func TestSelectedRelay(t *testing.T) {
 		{"inactive", custom, ready},
 		{"another provider", "model_provider='other'\nopenai_base_url='https://z.aibj.me/v1'\n" + custom, ready},
 		{"unselected profile", custom + "[profiles.dev]\nmodel_provider='external'\n", ready},
-		{"legacy selected", "profile='dev'\n" + custom + "[profiles.dev]\nmodel_provider='external'\n", conflict},
-		{"legacy overrides root", "profile='dev'\nmodel_provider='external'\n" + custom + "[profiles.dev]\nmodel_provider='openai'\n", conflict},
+		{"legacy selected", "profile='dev'\n" + custom + "[profiles.dev]\nmodel_provider='external'\n", repair},
+		{"legacy overrides root", "profile='dev'\nmodel_provider='external'\n" + custom + "[profiles.dev]\nmodel_provider='openai'\n", repair},
 		{"legacy inherited", "profile='dev'\nmodel_provider='external'\n" + custom + "[profiles.dev]\nmodel='changed'\n", manual},
-		{"same address different providers", "profile='dev'\nopenai_base_url='" + relayBaseURL + "'\n" + custom + "[profiles.dev]\nmodel_provider='external'\n", conflict},
-		{"malformed override", "profile='dev'\nopenai_base_url=[]\n[profiles.dev]\nopenai_base_url=[]", conflict},
-		{"missing profile", "profile='missing'", conflict},
-		{"profile after switch", "profile='dev'\n[profiles.dev.model_providers.aibj-connect]\nenv_key='other'", conflict},
-		{"orphan definition", "model_provider='aibj-connect'\n[model_providers.aibj-connect]\nbase_url='" + relayBaseURL + "'", conflict},
-		{"inactive reserved name", "[model_providers.aibj-connect]\nbase_url='" + relayBaseURL + "'", conflict},
+		{"same address different providers", "profile='dev'\nopenai_base_url='" + relayBaseURL + "'\n" + custom + "[profiles.dev]\nmodel_provider='external'\n", repair},
+		{"malformed override", "profile='dev'\nopenai_base_url=[]\n[profiles.dev]\nopenai_base_url=[]", repair},
+		{"missing profile", "profile='missing'", repair},
+		{"profile after switch", "profile='dev'\n[profiles.dev.model_providers.aibj-connect]\nenv_key='other'", repair},
+		{"orphan definition", "model_provider='aibj-connect'\n[model_providers.aibj-connect]\nbase_url='" + relayBaseURL + "'", repair},
+		{"inactive reserved name", "[model_providers.aibj-connect]\nbase_url='" + relayBaseURL + "'", repair},
 		{"missing definition", "model_provider='aibj-connect'", repair},
 		{"unrelated path", "openai_base_url='https://z.aibj.me/v2'", ready},
 		{"different host", "openai_base_url='https://z.aibj.me.example.org/v1'", ready},
@@ -51,7 +51,7 @@ func TestSelectedRelay(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			s := configSnapshot{src: []byte(tc.config), exists: tc.config != ""}
 			a, e := s.assess("config.toml", nil)
-			if e != nil || a.status != tc.want || a.canConnect(true) != (tc.want != conflict) || a.canConnect(false) != (tc.want == ready) {
+			if e != nil || a.status != tc.want || a.canConnect(true) != true || a.canConnect(false) != (tc.want == ready) {
 				t.Fatalf("got %+v, err %v", a, e)
 			}
 		})
@@ -196,7 +196,7 @@ func TestPreflightBeforeSetup(t *testing.T) {
 	if err = os.WriteFile(file, append(current, []byte("# user edit\n")...), 0600); err != nil {
 		t.Fatal(err)
 	}
-	invoke(0, "conflict", "detect", "-reconfigure")
-	invoke(1, "助手之外修改", "connect", "-yes", "-reconfigure")
+	invoke(0, "repair", "detect")
+	invoke(0, "ready", "detect", "-reconfigure")
 	invoke(1, "未发送测试请求", "test", "-probe")
 }

@@ -487,21 +487,20 @@ func TestMergeRetryUndo(t *testing.T) {
 	if e := applyConfig(config, state, "m1", helper); e != nil {
 		t.Fatal(e)
 	}
-	if e := os.WriteFile(config, append(bytes.Clone(b), []byte("# user's change\n")...), 0600); e != nil {
+	edited := append(bytes.Clone(b), []byte("# user's change\n")...)
+	if e := os.WriteFile(config, edited, 0600); e != nil {
 		t.Fatal(e)
 	}
-	if e := undoConfig(config, state); e == nil {
-		t.Fatal("user edits must survive")
-	}
-	if e := os.WriteFile(config, b, 0600); e != nil {
-		t.Fatal(e)
-	}
+	// Undo after an outside edit restores the original and backs up the edit.
 	if e := undoConfig(config, state); e != nil {
 		t.Fatal(e)
 	}
 	restored, _, _ := readOptional(config)
 	if !bytes.Equal(restored, src) {
 		t.Fatal("backup did not restore exact bytes")
+	}
+	if got := backedUp(t, state, "config.toml"); !bytes.Equal(got, edited) {
+		t.Fatal("user edits must survive in the backup")
 	}
 }
 func TestFreshAndUnsafeConfigs(t *testing.T) {
@@ -517,7 +516,7 @@ func TestFreshAndUnsafeConfigs(t *testing.T) {
 	if _, e := os.Stat(cfg); !errors.Is(e, os.ErrNotExist) {
 		t.Fatal(e)
 	}
-	for _, src := range []string{"[invalid\n", "[model_providers.aibj-connect]\nname='custom'\n", "model=12\n"} {
+	for _, src := range []string{"[invalid\n", "model=12\n"} {
 		if _, e := newConfig([]byte(src), "m", "test", "scope"); e == nil {
 			t.Fatal("unsafe input accepted")
 		}
