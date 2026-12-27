@@ -79,7 +79,7 @@
             if (row == 0 && i == 0) button.keyEquivalent = @"\r";
         }
     }
-    self.status = [NSTextField wrappingLabelWithString:@"安装、测试和恢复操作将在系统终端中进行。Claude 可选国内镜像下载。"];
+    self.status = [NSTextField wrappingLabelWithString:@"安装、测试和恢复操作将在系统终端中进行。Claude 可选 AIBJ 镜像下载。"];
     self.status.frame = NSMakeRect(24, 10, 452, 39);
     self.status.textColor = NSColor.secondaryLabelColor;
     [self.window.contentView addSubview:self.status];

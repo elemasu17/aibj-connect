@@ -35,8 +35,8 @@
 助手窗口的「Claude 桌面版」一栏可以在 Mac 或 Windows 上装好 Anthropic 官方的 Claude 桌面应用，并让它使用你的 AI比价账户。装好后像普通软件一样打开使用，不需要命令行，也不需要登录 Anthropic 账号。
 
 1. **点「安装并配置」。** 电脑上还没有 Claude 桌面版时，助手会让你选择下载来源：
-   - **AIBJ 国内镜像**（默认）：AI比价同步的官方安装包，国内下载较快。
-   - **Claude 官网**：直接从 Anthropic 下载，需要能访问 claude.ai 的网络。
+   - **AIBJ 镜像**（默认）：AI比价同步的官方安装包，国内可访问。
+   - **Claude 官网**：直接从 Anthropic 下载，需能访问 claude.ai，一般要自备梯子。
 
    两种来源都会核对 Anthropic 的程序签名后再安装。Windows 会弹出安装窗口，点「安装」即可，助手检测到装好后自动继续。下载中断后再点一次会续传。
 2. **用 AI比价账号接入。** 登录、注册或导入已有 API Key，与 Codex 相同。Claude 使用「正价Kiro-Claude」分组的密钥。

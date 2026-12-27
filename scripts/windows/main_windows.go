@@ -250,7 +250,7 @@ func main() {
 			setupButton = button
 		}
 	}
-	status = control(hwnd, "STATIC", "未安装 ChatGPT 或 Claude 时，助手会下载官方安装包。Claude 可选国内镜像。", 0, 24, 220, 445, 38, 0)
+	status = control(hwnd, "STATIC", "未安装 ChatGPT 或 Claude 时，助手会下载官方安装包。Claude 可选 AIBJ 镜像。", 0, 24, 220, 445, 38, 0)
 	windows.NewLazySystemDLL("comctl32.dll").NewProc("InitCommonControls").Call()
 	progressBar = control(hwnd, "msctls_progress32", "", 1, 24, 260, 442, 12, 0)
 	user32.NewProc("ShowWindow").Call(progressBar, 0)
