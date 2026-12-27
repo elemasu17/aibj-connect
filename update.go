@@ -89,6 +89,9 @@ type updater struct {
 	goos, goarch  string
 	verifyApp     func(app string) error
 	refreshHelper func(bin string) error
+	rename        func(from, to string) error
+	lockDir       string        // holds one lock file per package folder
+	retryDelay    time.Duration // between download attempts
 }
 
 func defaultUpdater() updater {
@@ -102,7 +105,51 @@ func defaultUpdater() updater {
 		},
 	}
 	u.refreshHelper = u.refreshInstalledHelper
+	u.rename = renameRetry
+	u.retryDelay = 2 * time.Second
+	if dir, err := os.UserCacheDir(); err == nil {
+		u.lockDir = filepath.Join(dir, "aibj-connect")
+	}
 	return u
+}
+
+var errUpdateBusy = errors.New("上一次更新还在进行，请等它完成后重新打开助手")
+
+// lock allows one update per package folder at a time. The OS drops the lock
+// when the process exits, so a closed or crashed update never blocks the next.
+// Without a writable cache folder updates run unlocked, as before.
+func (u updater) lock(root string) (func(), error) {
+	none := func() {}
+	if u.lockDir == "" || os.MkdirAll(u.lockDir, 0700) != nil {
+		return none, nil
+	}
+	key := root
+	if u.goos == "windows" {
+		key = strings.ToLower(key)
+	}
+	f, err := os.OpenFile(filepath.Join(u.lockDir, "update-"+digest([]byte(key))[:16]+".lock"), os.O_CREATE|os.O_RDWR, 0600)
+	if err != nil {
+		return none, nil
+	}
+	if err := tryLock(f); err != nil {
+		f.Close()
+		if errors.Is(err, errUpdateBusy) {
+			return nil, err
+		}
+		return none, nil
+	}
+	return func() { f.Close() }, nil
+}
+
+// renameRetry rides out the moment antivirus, Explorer or a launcher check
+// holds a file on Windows, before the update gives up and restores the old files.
+func renameRetry(from, to string) error {
+	err := os.Rename(from, to)
+	for i := 0; err != nil && i < 10; i++ {
+		time.Sleep(200 * time.Millisecond)
+		err = os.Rename(from, to)
+	}
+	return err
 }
 
 func (u updater) archive() string { return "aibj-connect-" + u.goos + ".zip" }
@@ -210,13 +257,19 @@ func (u updater) layout(launcher string) (root string, whole bool, err error) {
 	return root, whole, nil
 }
 
-// cleanupUpdate removes folders a finished or interrupted update left behind.
-// Windows keeps a running EXE locked, so the next start finishes the job.
-func (u updater) cleanupUpdate(launcher string) {
+// prepareCheck reports whether an update is already running in the launcher's
+// folder. Otherwise it removes folders a finished or interrupted update left
+// behind; Windows keeps a running EXE locked, so a later start finishes the job.
+func (u updater) prepareCheck(launcher string) (busy bool) {
 	root, _, err := u.layout(launcher)
 	if err != nil {
-		return
+		return false
 	}
+	release, err := u.lock(root)
+	if err != nil {
+		return true
+	}
+	defer release()
 	for _, pattern := range []string{".aibj-old-*", ".aibj-update-*"} {
 		matches, _ := filepath.Glob(filepath.Join(root, pattern))
 		for _, m := range matches {
@@ -225,14 +278,24 @@ func (u updater) cleanupUpdate(launcher string) {
 			}
 		}
 	}
+	return false
 }
 
 // apply downloads the signed release, swaps it into place and returns the
 // path of the new launcher. Any failure before the swap leaves the old files.
-func (u updater) apply(ctx context.Context, launcher string, report func(string)) (string, error) {
+func (u updater) apply(ctx context.Context, launcher string, report func(percent int, text string)) (string, error) {
 	root, whole, err := u.layout(launcher)
 	if err != nil {
 		return "", err
+	}
+	release, err := u.lock(root)
+	if err != nil {
+		return "", err
+	}
+	defer release()
+	rename := u.rename
+	if rename == nil {
+		rename = os.Rename
 	}
 	idx, newer, err := u.check(ctx)
 	if err != nil {
@@ -246,12 +309,23 @@ func (u updater) apply(ctx context.Context, launcher string, report func(string)
 		return "", errors.New("助手所在文件夹不可写，请把助手解压到自己的文件夹后再更新")
 	}
 	defer os.RemoveAll(stage)
-	report("正在下载 " + idx.Version + "…")
+	downloading := "正在下载 " + idx.Version + "…"
+	report(0, downloading)
 	zipPath := filepath.Join(stage, "update.zip")
-	if err := u.download(ctx, zipPath, idx.SHA256[u.goos]); err != nil {
+	shown := 0
+	err = u.download(ctx, zipPath, idx.SHA256[u.goos], func(done, total int64) {
+		if total <= 0 || done > total {
+			return
+		}
+		if p := int(done * 100 / total); p > shown {
+			shown = p
+			report(p*9/10, fmt.Sprintf("%s %d%%", downloading, p))
+		}
+	})
+	if err != nil {
 		return "", err
 	}
-	report("正在核对更新包…")
+	report(92, "正在核对更新包…")
 	if err := u.extract(zipPath, filepath.Join(stage, "new")); err != nil {
 		return "", err
 	}
@@ -279,6 +353,7 @@ func (u updater) apply(ctx context.Context, launcher string, report func(string)
 	if !whole {
 		units = []unit{{newLauncher, launcher}}
 	} else {
+		var last []unit
 		err = filepath.WalkDir(newRoot, func(p string, d os.DirEntry, err error) error {
 			if err != nil {
 				return err
@@ -287,9 +362,12 @@ func (u updater) apply(ctx context.Context, launcher string, report func(string)
 			if rel == "." {
 				return nil
 			}
-			if d.IsDir() && rel == launcherApp {
-				units = append(units, unit{p, filepath.Join(root, rel)})
-				return filepath.SkipDir
+			if rel == launcherApp || rel == launcherExe {
+				last = append(last, unit{p, filepath.Join(root, rel)})
+				if d.IsDir() {
+					return filepath.SkipDir
+				}
+				return nil
 			}
 			if !d.IsDir() {
 				units = append(units, unit{p, filepath.Join(root, rel)})
@@ -299,8 +377,12 @@ func (u updater) apply(ctx context.Context, launcher string, report func(string)
 		if err != nil {
 			return "", err
 		}
+		// The launcher goes last. A launcher window that is already open treats
+		// a new launcher on disk as a finished update and reopens it, so the new
+		// launcher must not appear before every other file is in place.
+		units = append(units, last...)
 	}
-	report("正在替换助手文件…")
+	report(96, "正在替换助手文件…")
 	trash, err := os.MkdirTemp(root, ".aibj-old-")
 	if err != nil {
 		return "", err
@@ -309,13 +391,13 @@ func (u updater) apply(ctx context.Context, launcher string, report func(string)
 	var done []move
 	undo := func() {
 		for i := len(done) - 1; i >= 0; i-- {
-			os.Rename(done[i].to, done[i].from)
+			rename(done[i].to, done[i].from)
 		}
 	}
 	for i, x := range units {
 		if _, err := os.Lstat(x.dst); err == nil {
 			old := filepath.Join(trash, strconv.Itoa(i))
-			if err := os.Rename(x.dst, old); err != nil {
+			if err := rename(x.dst, old); err != nil {
 				undo()
 				return "", fmt.Errorf("无法替换 %s，请关闭正在使用它的程序后重试", filepath.Base(x.dst))
 			}
@@ -325,7 +407,7 @@ func (u updater) apply(ctx context.Context, launcher string, report func(string)
 			undo()
 			return "", err
 		}
-		if err := os.Rename(x.src, x.dst); err != nil {
+		if err := rename(x.src, x.dst); err != nil {
 			undo()
 			return "", fmt.Errorf("无法替换 %s，请关闭正在使用它的程序后重试", filepath.Base(x.dst))
 		}
@@ -345,44 +427,80 @@ func (u updater) apply(ctx context.Context, launcher string, report func(string)
 		// Codex and Claude call the per-user copy; a failure leaves the old one working.
 		u.refreshHelper(bin)
 	}
+	report(100, "更新完成")
 	return result, nil
 }
 
-func (u updater) download(ctx context.Context, dest, want string) error {
+// download tries up to three times. Dropped connections and server errors
+// are retried; a wrong digest or size is not.
+func (u updater) download(ctx context.Context, dest, want string, progress func(done, total int64)) error {
+	var err error
+	for attempt := 0; attempt < 3; attempt++ {
+		if attempt > 0 {
+			select {
+			case <-ctx.Done():
+				return err
+			case <-time.After(time.Duration(attempt) * u.retryDelay):
+			}
+		}
+		var again bool
+		if again, err = u.downloadOnce(ctx, dest, want, progress); err == nil || !again {
+			return err
+		}
+	}
+	return err
+}
+
+func (u updater) downloadOnce(ctx context.Context, dest, want string, progress func(done, total int64)) (retry bool, err error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, u.base+u.archive(), nil)
 	if err != nil {
-		return err
+		return false, err
 	}
 	req.Header.Set("Cache-Control", "no-cache")
 	res, err := u.client.Do(req)
 	if err != nil {
-		return errors.New("无法下载更新包，请稍后再试")
+		return ctx.Err() == nil, errors.New("无法下载更新包，请稍后再试")
 	}
 	defer res.Body.Close()
 	if res.StatusCode != http.StatusOK {
-		return fmt.Errorf("更新包下载失败：HTTP %d", res.StatusCode)
+		return res.StatusCode >= 500, fmt.Errorf("更新包下载失败：HTTP %d", res.StatusCode)
 	}
+	os.Remove(dest)
 	f, err := os.OpenFile(dest, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600)
 	if err != nil {
-		return err
+		return false, err
 	}
 	h := sha256.New()
-	n, err := io.Copy(io.MultiWriter(f, h), io.LimitReader(res.Body, maxUpdateZip+1))
+	count := &countWriter{total: res.ContentLength, report: progress}
+	n, err := io.Copy(io.MultiWriter(f, h, count), io.LimitReader(res.Body, maxUpdateZip+1))
 	if closeErr := f.Close(); err == nil {
 		err = closeErr
 	}
 	if err != nil {
-		return errors.New("更新包下载中断，请稍后再试")
+		return ctx.Err() == nil, errors.New("更新包下载中断，请稍后再试")
 	}
 	if n > maxUpdateZip {
-		return errors.New("更新包过大")
+		return false, errors.New("更新包过大")
 	}
 	// A release published between reading the index and this download also
 	// lands here; the next check picks up the matching index.
 	if hex.EncodeToString(h.Sum(nil)) != want {
-		return errors.New("更新包校验失败，请稍后再试")
+		return false, errors.New("更新包校验失败，请稍后再试")
 	}
-	return nil
+	return false, nil
+}
+
+type countWriter struct {
+	done, total int64
+	report      func(done, total int64)
+}
+
+func (w *countWriter) Write(p []byte) (int, error) {
+	w.done += int64(len(p))
+	if w.report != nil {
+		w.report(w.done, w.total)
+	}
+	return len(p), nil
 }
 
 func (u updater) extract(zipPath, dest string) error {
@@ -507,7 +625,10 @@ func runUpdate(action string, args []string) error {
 	}
 	u := defaultUpdater()
 	if action == "update-check" {
-		u.cleanupUpdate(args[0])
+		if u.prepareCheck(args[0]) {
+			// An earlier update is still running here; the launcher waits for it.
+			return json.NewEncoder(os.Stdout).Encode(map[string]bool{"updating": true})
+		}
 		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 		defer cancel()
 		idx, newer, err := u.check(ctx)
@@ -518,7 +639,8 @@ func runUpdate(action string, args []string) error {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Minute)
 	defer cancel()
-	path, err := u.apply(ctx, args[0], func(s string) { fmt.Fprintln(os.Stderr, s) })
+	// Progress lines are "percent<TAB>text"; an error, if any, is the last line.
+	path, err := u.apply(ctx, args[0], func(p int, s string) { fmt.Fprintf(os.Stderr, "%d\t%s\n", p, s) })
 	if err != nil {
 		return err
 	}

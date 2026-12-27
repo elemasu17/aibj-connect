@@ -189,6 +189,10 @@ func windowProc(hwnd uintptr, event uint32, w, l uintptr) uintptr {
 		if l != 0 && windows.UTF16PtrToString(*(**uint16)(unsafe.Pointer(&l))) == "ImmersiveColorSet" {
 			applyTheme(hwnd)
 		}
+	case 0x10: // WM_CLOSE
+		if !confirmClose(hwnd) {
+			return 0
+		}
 	case 0x111: // WM_COMMAND
 		id := int(w & 0xffff)
 		if updating {
@@ -254,6 +258,7 @@ func main() {
 	}
 	moduleDir = filepath.Dir(exe)
 	launcherPath = exe
+	pinLauncher(exe)
 	instance, _, _ = kernel32.NewProc("GetModuleHandleW").Call(0)
 	cursor, _, _ := user32.NewProc("LoadCursorW").Call(0, 32512)
 	largeIcon := brandIcon(11, 12) // SM_CXICON, SM_CYICON
@@ -412,6 +417,17 @@ func main() {
 		updateSetup(hwnd, setupUpdate{percent: 42, text: "正在下载 ChatGPT"})
 		if n, _, _ := sendMessage.Call(progressBar, 0x408, 0, 0); n != 42 { // PBM_GETPOS
 			os.Exit(5)
+		}
+		// Update progress reaches the bar, and the launcher knows its own file.
+		p, text, ok := parseProgress("37\t正在下载 v9.9.9… 37%")
+		applying = true
+		handleUpdate(hwnd, updateResult{progress: true, percent: p, text: text}, launcherPath)
+		applying = false
+		if n, _, _ := sendMessage.Call(progressBar, 0x408, 0, 0); !ok || n != 37 || windowText(status) != "正在下载 v9.9.9… 37%" {
+			os.Exit(6)
+		}
+		if _, _, ok := parseProgress("更新包校验失败"); ok || launcherStat == nil || launcherReplaced() || !confirmClose(hwnd) {
+			os.Exit(6)
 		}
 		return
 	}

@@ -10,10 +10,12 @@ import (
 	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 )
@@ -147,7 +149,7 @@ func TestUpdateReplacesWindowsPackage(t *testing.T) {
 	var refreshed string
 	u.refreshHelper = func(bin string) error { refreshed = bin; return nil }
 	launcher := filepath.Join(root, "AIBJ Connect.exe")
-	got, err := u.apply(context.Background(), launcher, func(string) {})
+	got, err := u.apply(context.Background(), launcher, func(int, string) {})
 	if err != nil || got != launcher || refreshed != filepath.Join(root, "bin") {
 		t.Fatal(got, refreshed, err)
 	}
@@ -172,13 +174,13 @@ func TestUpdateKeepsFilesOnBadPackage(t *testing.T) {
 	traversal["aibj-connect-windows/../evil.exe"] = "x"
 	for name, entries := range map[string]map[string]string{"manifest mismatch": bad, "path traversal": traversal} {
 		f.publish("windows", "v0.3.2", entries, nil)
-		if _, err := f.updater("windows", "v0.3.1").apply(context.Background(), launcher, func(string) {}); err == nil {
+		if _, err := f.updater("windows", "v0.3.1").apply(context.Background(), launcher, func(int, string) {}); err == nil {
 			t.Fatal(name, "accepted")
 		}
 	}
 	f.publish("windows", "v0.3.2", windowsPackage("v0.3.2"), nil)
 	f.files["aibj-connect-windows.zip"] = append(f.files["aibj-connect-windows.zip"], 'x')
-	if _, err := f.updater("windows", "v0.3.1").apply(context.Background(), launcher, func(string) {}); err == nil {
+	if _, err := f.updater("windows", "v0.3.1").apply(context.Background(), launcher, func(int, string) {}); err == nil {
 		t.Fatal("digest mismatch accepted")
 	}
 	if b, _ := os.ReadFile(launcher); string(b) != "launcher v0.3.1" {
@@ -204,7 +206,7 @@ func TestUpdateReplacesStandaloneMacApp(t *testing.T) {
 	u := f.updater("darwin", "v0.3.1")
 	var refreshed string
 	u.refreshHelper = func(b string) error { refreshed = b; return nil }
-	got, err := u.apply(context.Background(), app, func(string) {})
+	got, err := u.apply(context.Background(), app, func(int, string) {})
 	if err != nil || got != app || refreshed != filepath.Join(app, "Contents", "Resources", "bin") {
 		t.Fatal(got, refreshed, err)
 	}
@@ -213,5 +215,109 @@ func TestUpdateReplacesStandaloneMacApp(t *testing.T) {
 	}
 	if entries, _ := os.ReadDir(apps); len(entries) != 1 {
 		t.Fatal("extra files next to the app", entries)
+	}
+}
+
+func TestUpdateSwapsLauncherLast(t *testing.T) {
+	f := newUpdateFixture(t)
+	root := t.TempDir()
+	writeTree(t, root, windowsPackage("v0.3.1"), "aibj-connect-windows/")
+	f.publish("windows", "v0.3.2", windowsPackage("v0.3.2"), nil)
+	u := f.updater("windows", "v0.3.1")
+	var placed []string
+	u.rename = func(from, to string) error {
+		if rel, err := filepath.Rel(root, to); err == nil && !strings.HasPrefix(rel, ".aibj-") {
+			placed = append(placed, filepath.ToSlash(rel))
+		}
+		return os.Rename(from, to)
+	}
+	var steps []int
+	if _, err := u.apply(context.Background(), filepath.Join(root, "AIBJ Connect.exe"), func(p int, _ string) { steps = append(steps, p) }); err != nil {
+		t.Fatal(err)
+	}
+	// An open launcher window treats a new launcher on disk as a finished update.
+	if len(placed) == 0 || placed[len(placed)-1] != "AIBJ Connect.exe" {
+		t.Fatal("launcher was not placed last:", placed)
+	}
+	if steps[0] != 0 || steps[len(steps)-1] != 100 {
+		t.Fatal("progress", steps)
+	}
+	for i := 1; i < len(steps); i++ {
+		if steps[i] < steps[i-1] {
+			t.Fatal("progress went back", steps)
+		}
+	}
+}
+
+func TestUpdateRunsOncePerFolder(t *testing.T) {
+	f := newUpdateFixture(t)
+	root := t.TempDir()
+	writeTree(t, root, windowsPackage("v0.3.1"), "aibj-connect-windows/")
+	f.publish("windows", "v0.3.2", windowsPackage("v0.3.2"), nil)
+	launcher := filepath.Join(root, "AIBJ Connect.exe")
+	u := f.updater("windows", "v0.3.1")
+	u.lockDir = t.TempDir()
+	release, err := u.lock(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !u.prepareCheck(launcher) {
+		t.Fatal("check did not see the running update")
+	}
+	if _, err := u.apply(context.Background(), launcher, func(int, string) {}); !errors.Is(err, errUpdateBusy) {
+		t.Fatal("second update ran:", err)
+	}
+	if b, _ := os.ReadFile(launcher); string(b) != "launcher v0.3.1" {
+		t.Fatal("second update changed files")
+	}
+	release()
+	if u.prepareCheck(launcher) {
+		t.Fatal("lock outlived its holder")
+	}
+	if _, err := u.apply(context.Background(), launcher, func(int, string) {}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestUpdateDownloadRetries(t *testing.T) {
+	f := newUpdateFixture(t)
+	root := t.TempDir()
+	writeTree(t, root, windowsPackage("v0.3.1"), "aibj-connect-windows/")
+	f.publish("windows", "v0.3.2", windowsPackage("v0.3.2"), nil)
+	good := f.files["aibj-connect-windows.zip"]
+	var requests int
+	f.server.Config.Handler = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		name := strings.TrimPrefix(r.URL.Path, "/")
+		if name != "aibj-connect-windows.zip" {
+			w.Write(f.files[name])
+			return
+		}
+		requests++
+		switch requests {
+		case 1:
+			w.WriteHeader(http.StatusBadGateway)
+		case 2: // The connection drops halfway.
+			w.Header().Set("Content-Length", strconv.Itoa(len(good)))
+			w.Write(good[:len(good)/2])
+			if hj, ok := w.(http.Hijacker); ok {
+				if c, _, err := hj.Hijack(); err == nil {
+					c.Close()
+				}
+			}
+		default:
+			w.Header().Set("Content-Length", strconv.Itoa(len(good)))
+			w.Write(good)
+		}
+	})
+	u := f.updater("windows", "v0.3.1")
+	if _, err := u.apply(context.Background(), filepath.Join(root, "AIBJ Connect.exe"), func(int, string) {}); err != nil || requests != 3 {
+		t.Fatal(requests, err)
+	}
+	// A wrong digest is final: retrying would fetch the same wrong file.
+	writeTree(t, root, windowsPackage("v0.3.1"), "aibj-connect-windows/")
+	requests = 2
+	good = append(good, 'x')
+	if _, err := u.apply(context.Background(), filepath.Join(root, "AIBJ Connect.exe"), func(int, string) {}); err == nil || requests != 3 {
+		t.Fatal("digest mismatch retried or accepted", requests, err)
 	}
 }
