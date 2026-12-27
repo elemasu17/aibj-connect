@@ -227,3 +227,59 @@ func pairingHelp(method string) string {
 		return "浏览器会打开 AI比价设备授权页。登录已有账号或注册并验证邮箱，然后回到设备授权页。"
 	}
 }
+
+// savedAccountLabel names a saved authorization for prompts.
+func savedAccountLabel(p pairing) string {
+	if p.Email != "" {
+		return "本机已保存的 AI比价账户（" + p.Email + "）"
+	}
+	return "本机已保存的 AI比价账户授权"
+}
+
+// chooseSavedAccount asks whether to keep the saved authorization or sign in
+// with another account. It returns true to keep it.
+func chooseSavedAccount(in *bufio.Reader, p pairing, product string) (bool, error) {
+	labels := []string{"继续使用这个账户（推荐）", "登录或注册其他账户"}
+	fmt.Fprintln(os.Stderr, "找到"+savedAccountLabel(p)+"，可直接用于 "+product+"。")
+	for i, l := range labels {
+		fmt.Fprintf(os.Stderr, "  %d. %s\n", i+1, l)
+	}
+	fd := int(os.Stdin.Fd())
+	if term.IsTerminal(fd) {
+		if state, err := term.MakeRaw(fd); err == nil {
+			selected, err := menuKeys(in, os.Stderr, labels, 0)
+			term.Restore(fd, state)
+			if err != nil {
+				return false, err
+			}
+			return selected == 0, nil
+		}
+	}
+	for {
+		fmt.Fprint(os.Stderr, "输入 1 或 2，直接回车继续使用，Q 退出：")
+		line, err := in.ReadString('\n')
+		if err != nil && len(line) == 0 {
+			return false, errMenuCanceled
+		}
+		switch s := strings.TrimSpace(line); s {
+		case "", "1":
+			return true, nil
+		case "2":
+			return false, nil
+		case "q", "Q", "0":
+			return false, errMenuCanceled
+		}
+	}
+}
+
+// maskedEmail keeps only a value that already looks masked, such as
+// ab***@qq.com, so a full address is never stored or shown by accident.
+func maskedEmail(s string) string {
+	s = strings.TrimSpace(s)
+	local, domain, ok := strings.Cut(s, "@")
+	if !ok || len(s) > 128 || !strings.Contains(local, "*") || strings.Count(local, "*") < 3 || len([]rune(strings.ReplaceAll(local, "*", ""))) > 2 ||
+		domain == "" || strings.ContainsAny(s, " \t\r\n<>\"'") {
+		return ""
+	}
+	return s
+}

@@ -6,6 +6,9 @@
 @property(strong) NSTextField *status;
 @property(copy) BOOL (^openBrowser)(NSURL *);
 @property BOOL updating;
+@property(strong) NSTextField *accountRow;
+@property(copy) NSString *buyURL;
+@property(copy) NSString *redeemURL;
 @end
 
 @implementation Launcher
@@ -26,10 +29,55 @@
     [tile display];
 }
 
+static NSString *const defaultRedeemURL = @"https://z.aibj.me/redeem";
+
+static NSString *safeURL(id value) {
+    if (![value isKindOfClass:NSString.class]) return defaultRedeemURL;
+    NSString *s = value;
+    NSURL *url = [NSURL URLWithString:s];
+    return (s.length <= 512 && [url.scheme isEqualToString:@"https"] && url.host.length) ? s : defaultRedeemURL;
+}
+
++ (NSString *)accountText:(NSDictionary *)info {
+    if (![info[@"connected"] isEqual:@YES]) return @"账户   未接入，点「安装并配置」登录或注册";
+    NSString *who = [info[@"email"] isKindOfClass:NSString.class] && [info[@"email"] length] ? info[@"email"] : @"已接入";
+    if (![info[@"has_amount"] isEqual:@YES]) return [@"账户   " stringByAppendingString:who];
+    NSString *label = [info[@"label"] isKindOfClass:NSString.class] ? info[@"label"] : @"余额";
+    return [NSString stringWithFormat:@"账户   %@    %@ $%.2f", who, label, [info[@"balance"] doubleValue]];
+}
+
+// The helper reads the balance with the saved key and prints JSON without it.
+- (void)refreshAccount {
+    [self runHelper:@[@"account-info"] done:^(int status, NSString *out, NSString *err) {
+        NSDictionary *info = status == 0 ? [NSJSONSerialization JSONObjectWithData:[out dataUsingEncoding:NSUTF8StringEncoding] options:0 error:nil] : nil;
+        if (![info isKindOfClass:NSDictionary.class]) {
+            if ([self.accountRow.stringValue hasSuffix:@"正在刷新…"]) self.accountRow.stringValue = @"账户   暂时无法读取，请稍后再点「刷新余额」";
+            return;
+        }
+        self.buyURL = safeURL(info[@"buy_url"]);
+        self.redeemURL = safeURL(info[@"redeem_url"]);
+        self.accountRow.stringValue = [Launcher accountText:info];
+    }];
+}
+
+- (void)openLink:(NSString *)link done:(NSString *)done {
+    NSURL *url = [NSURL URLWithString:link];
+    self.status.stringValue = self.openBrowser(url) ? done : [@"请在浏览器中打开 " stringByAppendingString:link];
+}
+
 - (void)openAccount:(NSButton *)sender {
-    NSURL *url = [NSURL URLWithString:@"https://z.aibj.me/redeem"];
-    self.status.stringValue = self.openBrowser(url) ? @"已在浏览器中打开账户与额度。"
-        : [@"请在浏览器中打开 " stringByAppendingString:url.absoluteString];
+    switch (sender.tag) {
+    case 0:
+        self.accountRow.stringValue = @"账户   正在刷新…";
+        [self refreshAccount];
+        break;
+    case 1:
+        [self openLink:self.buyURL done:@"已在浏览器中打开兑换码购买页。买到兑换码后点「兑换充值」。"];
+        break;
+    default:
+        [self openLink:self.redeemURL done:@"已在浏览器中打开兑换页，用注册邮箱登录后输入兑换码。"];
+        [self refreshAccount];
+    }
 }
 
 // The bundled helper checks the signed index on aibj.me, then downloads,
@@ -151,20 +199,34 @@
 
 - (void)applicationDidFinishLaunching:(NSNotification *)notification {
     self.openBrowser = ^BOOL(NSURL *url) { return [NSWorkspace.sharedWorkspace openURL:url]; };
-    self.window = [[NSWindow alloc] initWithContentRect:NSMakeRect(0, 0, 500, 300)
+    self.buyURL = defaultRedeemURL;
+    self.redeemURL = defaultRedeemURL;
+    self.window = [[NSWindow alloc] initWithContentRect:NSMakeRect(0, 0, 500, 330)
         styleMask:NSWindowStyleMaskTitled | NSWindowStyleMaskClosable | NSWindowStyleMaskMiniaturizable
         backing:NSBackingStoreBuffered defer:NO];
     self.window.title = @"AIBJ Connect";
     NSTextField *title = [NSTextField labelWithString:@"AIBJ Connect"];
     title.font = [NSFont boldSystemFontOfSize:23];
-    title.frame = NSMakeRect(24, 243, 280, 33);
+    title.frame = NSMakeRect(24, 285, 260, 33);
     [self.window.contentView addSubview:title];
     NSTextField *endpoint = [NSTextField labelWithString:@"网关   z.aibj.me"];
-    endpoint.frame = NSMakeRect(24, 215, 280, 23);
+    endpoint.alignment = NSTextAlignmentRight;
+    endpoint.frame = NSMakeRect(290, 291, 186, 20);
     [self.window.contentView addSubview:endpoint];
-    NSButton *account = [NSButton buttonWithTitle:@"账户与额度" target:self action:@selector(openAccount:)];
-    account.frame = NSMakeRect(320, 223, 143, 34);
-    [self.window.contentView addSubview:account];
+    self.accountRow = [NSTextField labelWithString:[Launcher accountText:@{}]];
+    self.accountRow.frame = NSMakeRect(24, 258, 452, 20);
+    self.accountRow.lineBreakMode = NSLineBreakByTruncatingTail;
+    [self.window.contentView addSubview:self.accountRow];
+    NSArray *accountLabels = @[@"刷新余额", @"购买兑换码", @"兑换充值"];
+    NSMutableArray<NSButton *> *accountButtons = [NSMutableArray array];
+    for (NSInteger i = 0; i < 3; i++) {
+        NSButton *b = [NSButton buttonWithTitle:accountLabels[i] target:self action:@selector(openAccount:)];
+        b.tag = i;
+        b.frame = NSMakeRect(20 + 150 * i, 218, 143, 34);
+        [self.window.contentView addSubview:b];
+        [accountButtons addObject:b];
+    }
+    NSButton *account = accountButtons[2];
     NSArray *sections = @[@"Codex（ChatGPT 桌面版）", @"Claude 桌面版"];
     NSArray *labels = @[@"安装并配置", @"测试连接", @"恢复配置"];
     for (NSInteger row = 0; row < 2; row++) {
@@ -192,6 +254,9 @@
         __block NSURL *opened = nil;
         self.openBrowser = ^BOOL(NSURL *url) { opened = url; return YES; };
         [account performClick:nil];
+        NSString *row = [Launcher accountText:@{@"connected": @YES, @"email": @"ab***@qq.com", @"has_amount": @YES, @"label": @"钱包余额", @"balance": @1.5}];
+        if (![row isEqualToString:@"账户   ab***@qq.com    钱包余额 $1.50"]) exit(4);
+        if (![safeURL(@"javascript:alert(1)") isEqualToString:defaultRedeemURL]) exit(4);
         if (![opened.absoluteString isEqualToString:@"https://z.aibj.me/redeem"] ||
             ![endpoint.stringValue isEqualToString:[@"网关   " stringByAppendingString:opened.host]] ||
             !NSContainsRect(self.window.contentView.bounds, account.frame) ||
@@ -214,6 +279,7 @@
         }
         exit(self.window.visible ? 0 : 3);
     }
+    [self refreshAccount];
     [self checkForUpdate];
 }
 - (BOOL)applicationShouldTerminateAfterLastWindowClosed:(NSApplication *)sender { return YES; }

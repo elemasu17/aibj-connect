@@ -210,6 +210,10 @@ func testDesktopEnv(t *testing.T, installed bool, calls *[]string) claudeDesktop
 func TestClaudeDesktopConnect(t *testing.T) {
 	models := func(ids ...string) relay {
 		return mockRelay(t, func(w http.ResponseWriter, q *http.Request) {
+			if q.URL.Path == "/v1/usage" {
+				w.WriteHeader(http.StatusNotFound) // An old relay without account details.
+				return
+			}
 			if q.URL.Path != "/v1/models" {
 				t.Errorf("unexpected request %s", q.URL.Path)
 			}

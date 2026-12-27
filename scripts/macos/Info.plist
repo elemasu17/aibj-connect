@@ -6,8 +6,8 @@
 <key>CFBundleIconFile</key><string>AIBJConnect.icns</string>
 <key>CFBundleName</key><string>AIBJ Connect</string>
 <key>CFBundlePackageType</key><string>APPL</string>
-<key>CFBundleVersion</key><string>32</string>
-<key>CFBundleShortVersionString</key><string>0.3.2</string>
+<key>CFBundleVersion</key><string>33</string>
+<key>CFBundleShortVersionString</key><string>0.3.3</string>
 <key>LSMinimumSystemVersion</key><string>11.0</string>
 <key>NSHighResolutionCapable</key><true/>
 </dict></plist>

@@ -80,7 +80,7 @@ func runClaudeDesktop(action string, args []string) error {
 	interactive := term.IsTerminal(int(os.Stdin.Fd())) && term.IsTerminal(int(os.Stderr.Fd()))
 	in := bufio.NewReader(&consoleInput{source: os.Stdin, terminal: term.IsTerminal(int(os.Stdin.Fd()))})
 	r := relay{relayOrigin, &http.Client{Timeout: 45 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}}
-	options := setupOptions{auth: *auth, yes: *yes, probe: *probe, reconfigure: *reconfigure, interactive: interactive, openBrowser: openBrowser}
+	options := setupOptions{auth: *auth, yes: *yes, probe: *probe, reconfigure: *reconfigure, interactive: interactive, askSavedAccount: true, openBrowser: openBrowser}
 	sourceSet := *source != ""
 	return setupClaudeDesktop(context.Background(), action, env, helper, chosen, sourceSet, options, in, r, claudeVault(id))
 }

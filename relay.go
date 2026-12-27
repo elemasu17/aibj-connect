@@ -93,6 +93,7 @@ func (r relay) device(ctx context.Context, action string, input, dest any) error
 type pairing struct {
 	Group    int    `json:",omitempty"`
 	Source   string `json:",omitempty"`
+	Email    string `json:",omitempty"` // Masked account email, for display only.
 	Device   string
 	User     string
 	Deadline time.Time
@@ -184,6 +185,7 @@ func (r relay) pair(ctx context.Context, v vault, group int, show func(string, i
 				Status string
 				Key    string `json:"api_key"`
 				Group  int    `json:"group_id"`
+				Email  string `json:"email_masked"`
 			}
 			e = r.device(ctx, "token", req, &result)
 			if errors.Is(e, httpStatus(410)) {
@@ -204,6 +206,7 @@ func (r relay) pair(ctx context.Context, v vault, group int, show func(string, i
 					return "", errors.New("服务端返回的分组或凭据无效")
 				}
 				p.Key = result.Key
+				p.Email = maskedEmail(result.Email)
 				if e = v.save(p); e != nil {
 					return "", e
 				}
@@ -228,7 +231,7 @@ func (r relay) pair(ctx context.Context, v vault, group int, show func(string, i
 	} else if a.Status != "active" {
 		return "", errors.New("服务端未确认激活")
 	}
-	p = pairing{Group: p.Group, Key: p.Key, Source: "device"}
+	p = pairing{Group: p.Group, Key: p.Key, Source: "device", Email: p.Email}
 	if e = v.save(p); e != nil {
 		return "", e
 	}
