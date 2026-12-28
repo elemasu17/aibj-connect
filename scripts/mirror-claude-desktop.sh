@@ -82,7 +82,12 @@ cat "$work/latest.json"
 export AWS_DEFAULT_REGION=auto AWS_REQUEST_CHECKSUM_CALCULATION=when_required AWS_RESPONSE_CHECKSUM_VALIDATION=when_required
 endpoint="https://$CLOUDFLARE_ACCOUNT_ID.r2.cloudflarestorage.com"
 put() { # key file content-type
-  aws s3 cp "$2" "s3://$bucket/$1" --endpoint-url "$endpoint" --content-type "$3" --only-show-errors
+  # A failed multipart completion needs a new upload, not a new index.
+  for attempt in 1 2 3; do
+    aws s3 cp "$2" "s3://$bucket/$1" --endpoint-url "$endpoint" --content-type "$3" --only-show-errors && break
+    [[ $attempt -lt 3 ]] || return 1
+    sleep 5
+  done
   size="$(aws s3api head-object --bucket "$bucket" --key "$1" --endpoint-url "$endpoint" --query ContentLength --output text)"
   [[ "$size" == "$(stat -f %z "$2")" ]] || { echo "Uploaded size mismatch for $1: $size" >&2; exit 1; }
   echo "Uploaded $1 ($size bytes)" >&2

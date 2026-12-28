@@ -1,7 +1,5 @@
 name: Mirror Claude Desktop
-# Once a day, copy a new Claude Desktop release from Anthropic into the R2
-# mirror behind aibj.me/downloads/claude-desktop/. Runs only on the schedule or
-# by hand, never on pull requests, so the R2 secrets stay out of forks.
+# Independent uploads from Anthropic. Keep credentials off pull requests.
 on:
   schedule:
     - cron: '30 1 * * *' # 09:30 Beijing time
@@ -36,6 +34,37 @@ jobs:
           CLOUD101_HOST: ${{ secrets.CLOUD101_HOST }}
           CLOUD101_KNOWN_HOSTS: ${{ secrets.CLOUD101_KNOWN_HOSTS }}
         run: bash scripts/claude-origin-ssh.sh benchmark
+  origin:
+    if: github.event_name == 'schedule' || inputs.target == 'all' || inputs.target == 'origin'
+    runs-on: macos-15
+    timeout-minutes: 240
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - name: Download, verify and upload one installer at a time
+        id: copy
+        env:
+          CLOUD101_SSH_KEY: ${{ secrets.CLOUD101_SSH_KEY }}
+          CLOUD101_HOST: ${{ secrets.CLOUD101_HOST }}
+          CLOUD101_KNOWN_HOSTS: ${{ secrets.CLOUD101_KNOWN_HOSTS }}
+          FORCE: ${{ inputs.force }}
+        run: bash scripts/claude-origin-ssh.sh download
+      - name: Sign the complete installer catalog
+        if: steps.copy.outputs.changed == 'true'
+        env:
+          AIBJ_UPDATE_SIGNING_KEY: ${{ secrets.AIBJ_UPDATE_SIGNING_KEY }}
+        run: go run ./scripts/claudeindex sign < "$RUNNER_TEMP/claude-mirror/index.json" > "$RUNNER_TEMP/claude-mirror/latest.json"
+      - name: Publish and read back the signed catalog
+        if: steps.copy.outputs.changed == 'true'
+        env:
+          CLOUD101_SSH_KEY: ${{ secrets.CLOUD101_SSH_KEY }}
+          CLOUD101_HOST: ${{ secrets.CLOUD101_HOST }}
+          CLOUD101_KNOWN_HOSTS: ${{ secrets.CLOUD101_KNOWN_HOSTS }}
+        run: bash scripts/claude-origin-ssh.sh publish
   mirror:
     if: github.event_name == 'schedule' || inputs.target == 'all' || inputs.target == 'legacy'
     runs-on: macos-15
@@ -76,14 +105,18 @@ jobs:
           done
           echo "Public index still shows $got" >&2
           exit 1
+  notify:
+    needs: [mirror, origin]
+    if: always() && (needs.mirror.result == 'failure' || needs.origin.result == 'failure')
+    runs-on: ubuntu-latest
+    steps:
       - name: Notify DingTalk on failure
-        if: failure()
         env:
           WEBHOOK: ${{ secrets.DINGTALK_WEBHOOK }}
           KEYWORD: ${{ secrets.DINGTALK_KEYWORD }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
         run: |
           [[ -n "$WEBHOOK" ]] || { echo 'DINGTALK_WEBHOOK not set, skipping'; exit 0; }
-          text="${KEYWORD:-运维告警}：Claude Desktop 镜像更新失败（目标版本 ${{ steps.check.outputs.upstream }}）。latest.json 最后写入，上传未完成时用户仍下载旧版本。请查看 $RUN_URL"
+          text="${KEYWORD:-运维告警}：Claude Desktop 镜像更新失败（国内站 ${{ needs.origin.result }}，兼容站 ${{ needs.mirror.result }}）。请查看 $RUN_URL"
           python3 -c 'import json,sys; print(json.dumps({"msgtype":"text","text":{"content":sys.argv[1]}}))' "$text" |
             curl -fsS -H 'Content-Type: application/json' --data-binary @- "$WEBHOOK"
