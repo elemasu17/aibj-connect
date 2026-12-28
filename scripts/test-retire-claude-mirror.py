@@ -30,7 +30,7 @@ class Retirement(unittest.TestCase):
             if self.fault == 'copy' and source == mac:
                 raise RuntimeError('copy')
             self.objects[key] = ('new-etag', 42)
-            if self.fault == 'changed':
+            if self.fault == 'changed' and source == asset:
                 self.objects[asset] = ('"changed"', 42)
             return {'CopyObjectResult': {'ETag': 'new-etag'}}
         if operation == 'head-object':
