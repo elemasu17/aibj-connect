@@ -11,6 +11,7 @@ jobs:
         with:
           go-version-file: go.mod
       - run: go test ./...
+      - run: python3 scripts/test-retire-claude-mirror.py
       - run: bash build.sh
       - run: bash scripts/smoke-macos.sh
       - uses: actions/upload-artifact@v4

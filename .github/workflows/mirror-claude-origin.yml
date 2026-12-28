@@ -1,0 +1,82 @@
+name: Mirror Claude Desktop to the download site
+# Direct uploads from Anthropic. Keep credentials off pull requests.
+on:
+  schedule:
+    - cron: '30 1 * * *' # 09:30 Beijing time
+  workflow_dispatch:
+    inputs:
+      target:
+        description: Publish to the download site or measure upload throughput
+        type: choice
+        default: origin
+        options: [origin, benchmark]
+      force:
+        description: Mirror again even if the version is unchanged
+        type: boolean
+        default: false
+permissions:
+  contents: read
+concurrency:
+  group: mirror-claude-desktop
+  cancel-in-progress: false
+jobs:
+  benchmark:
+    if: inputs.target == 'benchmark'
+    runs-on: macos-15
+    timeout-minutes: 6
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Measure upload throughput
+        env:
+          CLOUD101_SSH_KEY: ${{ secrets.CLOUD101_SSH_KEY }}
+          CLOUD101_HOST: ${{ secrets.CLOUD101_HOST }}
+          CLOUD101_KNOWN_HOSTS: ${{ secrets.CLOUD101_KNOWN_HOSTS }}
+        run: bash scripts/claude-origin-ssh.sh benchmark
+  origin:
+    if: github.event_name == 'schedule' || inputs.target == 'origin'
+    runs-on: macos-15
+    timeout-minutes: 240
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - name: Download, verify and upload one installer at a time
+        id: copy
+        env:
+          CLOUD101_SSH_KEY: ${{ secrets.CLOUD101_SSH_KEY }}
+          CLOUD101_HOST: ${{ secrets.CLOUD101_HOST }}
+          CLOUD101_KNOWN_HOSTS: ${{ secrets.CLOUD101_KNOWN_HOSTS }}
+          FORCE: ${{ inputs.force }}
+        run: bash scripts/claude-origin-ssh.sh download
+      - name: Sign the complete installer catalog
+        if: steps.copy.outputs.changed == 'true'
+        env:
+          AIBJ_UPDATE_SIGNING_KEY: ${{ secrets.AIBJ_UPDATE_SIGNING_KEY }}
+        run: go run ./scripts/claudeindex sign < "$RUNNER_TEMP/claude-mirror/index.json" > "$RUNNER_TEMP/claude-mirror/latest.json"
+      - name: Publish and read back the signed catalog
+        if: steps.copy.outputs.changed == 'true'
+        env:
+          CLOUD101_SSH_KEY: ${{ secrets.CLOUD101_SSH_KEY }}
+          CLOUD101_HOST: ${{ secrets.CLOUD101_HOST }}
+          CLOUD101_KNOWN_HOSTS: ${{ secrets.CLOUD101_KNOWN_HOSTS }}
+        run: bash scripts/claude-origin-ssh.sh publish
+  notify:
+    needs: origin
+    if: always() && needs.origin.result == 'failure'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Notify DingTalk on failure
+        env:
+          WEBHOOK: ${{ secrets.DINGTALK_WEBHOOK }}
+          KEYWORD: ${{ secrets.DINGTALK_KEYWORD }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          [[ -n "$WEBHOOK" ]] || { echo 'DINGTALK_WEBHOOK not set, skipping'; exit 0; }
+          text="${KEYWORD:-运维告警}：Claude Desktop 镜像更新失败。请查看 $RUN_URL"
+          python3 -c 'import json,sys; print(json.dumps({"msgtype":"text","text":{"content":sys.argv[1]}}))' "$text" |
+            curl -fsS -H 'Content-Type: application/json' --data-binary @- "$WEBHOOK"
