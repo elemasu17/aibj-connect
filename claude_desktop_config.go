@@ -21,6 +21,72 @@ type claudeDesktopJournal struct {
 	MetaExisted  bool
 	EntryAdded   bool
 	LibraryAdded bool `json:",omitempty"`
+	// DevTools is allowDevTools in developer_settings.json before the helper
+	// turned it on; nil when the helper left that file alone.
+	DevTools       *claudeValue `json:",omitempty"`
+	DevFileExisted bool         `json:",omitempty"`
+}
+
+// developer_settings.json sits beside configLibrary. Help > Troubleshooting >
+// Enable Developer Mode writes the same allowDevTools key, which shows the
+// Developer menu with Configure Third-Party Inference on the next launch.
+func devSettingsPath(library string) string {
+	return filepath.Join(filepath.Dir(library), "developer_settings.json")
+}
+
+var jsonTrue = json.RawMessage("true")
+
+// planDevTools returns the file contents that turn developer mode on, or nil
+// when it is already on or the file cannot be read as an object.
+func planDevTools(path string) (out []byte, before claudeValue, existed bool) {
+	src, existed, err := readOptional(path)
+	if err != nil {
+		return nil, before, existed
+	}
+	root, err := parseObject(src)
+	if err != nil {
+		return nil, before, existed
+	}
+	raw, ok := root.get("allowDevTools")
+	if ok && sameJSON(raw, jsonTrue) {
+		return nil, before, existed
+	}
+	out, err = root.set("allowDevTools", jsonTrue).indented()
+	if err != nil {
+		return nil, before, existed
+	}
+	return out, claudeValue{ok, raw}, existed
+}
+
+// undoDevTools restores allowDevTools only while it still holds the helper's value.
+func undoDevTools(path string, j claudeDesktopJournal) error {
+	if j.DevTools == nil {
+		return nil
+	}
+	src, exists, err := readOptional(path)
+	if err != nil || !exists {
+		return err
+	}
+	root, err := parseObject(src)
+	if err != nil {
+		return nil
+	}
+	if raw, ok := root.get("allowDevTools"); !ok || !sameJSON(raw, jsonTrue) {
+		return nil
+	}
+	if j.DevTools.Present {
+		root = root.set("allowDevTools", j.DevTools.Value)
+	} else {
+		root = root.remove("allowDevTools")
+	}
+	if len(root) == 0 && !j.DevFileExisted {
+		return os.Remove(path)
+	}
+	out, err := root.indented()
+	if err != nil {
+		return err
+	}
+	return atomicFile(path, out)
 }
 
 func claudeDesktopLibrary() (string, error) {
@@ -102,6 +168,11 @@ func claudeDesktopEntry(helper, account string) ([]byte, error) {
 		"inferenceCredentialHelperArgs": []string{claudeHelperArg, account},
 		// Anthropic's catalog host is often unreachable from mainland China.
 		"modelCatalogEnabled": false,
+		// Show AIBJ instead of the OS login name, which the app otherwise
+		// falls back to in the sidebar, the system prompt and telemetry.
+		"deploymentDisplayName": claudeDesktopEntryName,
+		"endUserAttribution":    false,
+		"developerModeEnabled":  true,
 	}
 	b, err := json.MarshalIndent(entry, "", "  ")
 	return append(b, '\n'), err
@@ -156,6 +227,11 @@ func applyClaudeDesktop(library, journalPath string, j claudeDesktopJournal, fou
 	if err != nil {
 		return err
 	}
+	devPath := devSettingsPath(library)
+	devOut, devBefore, devExisted := planDevTools(devPath)
+	if devOut != nil && j.DevTools == nil {
+		j.DevTools, j.DevFileExisted = &devBefore, devExisted
+	}
 	present := false
 	for _, e := range meta.entries {
 		present = present || entryID(e) == j.ID
@@ -182,12 +258,21 @@ func applyClaudeDesktop(library, journalPath string, j claudeDesktopJournal, fou
 		return err
 	}
 	meta.applied = j.ID
-	return meta.write(library)
+	if err := meta.write(library); err != nil {
+		return err
+	}
+	if devOut != nil {
+		return atomicFile(devPath, devOut)
+	}
+	return nil
 }
 
 // Switch back to the configuration that was applied before, if the user
 // has not chosen another one since, and remove the helper's entry.
 func undoClaudeDesktop(library string, j claudeDesktopJournal) error {
+	if err := undoDevTools(devSettingsPath(library), j); err != nil {
+		return err
+	}
 	meta, err := readDesktopMeta(library)
 	if err != nil {
 		return err
