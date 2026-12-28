@@ -7,6 +7,11 @@ on:
     - cron: '30 1 * * *' # 09:30 Beijing time
   workflow_dispatch:
     inputs:
+      target:
+        description: Choose a mirror or measure upload throughput
+        type: choice
+        default: all
+        options: [all, origin, legacy, benchmark]
       force:
         description: Mirror again even if the version is unchanged
         type: boolean
@@ -17,7 +22,22 @@ concurrency:
   group: mirror-claude-desktop
   cancel-in-progress: false
 jobs:
+  benchmark:
+    if: inputs.target == 'benchmark'
+    runs-on: macos-15
+    timeout-minutes: 6
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Measure upload throughput
+        env:
+          CLOUD101_SSH_KEY: ${{ secrets.CLOUD101_SSH_KEY }}
+          CLOUD101_HOST: ${{ secrets.CLOUD101_HOST }}
+          CLOUD101_KNOWN_HOSTS: ${{ secrets.CLOUD101_KNOWN_HOSTS }}
+        run: bash scripts/claude-origin-ssh.sh benchmark
   mirror:
+    if: github.event_name == 'schedule' || inputs.target == 'all' || inputs.target == 'legacy'
     runs-on: macos-15
     timeout-minutes: 60
     steps:
