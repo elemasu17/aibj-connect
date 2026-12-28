@@ -6,6 +6,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"os/exec"
 	"strconv"
 	"strings"
@@ -16,7 +17,10 @@ import (
 
 // All control changes stay on the launcher's UI thread. The verified native
 // helper writes one line per percentage point and waits for app registration.
-const wmSetup = 0x8001
+const (
+	wmSetup        = 0x8001
+	cleanupCheckID = 11
+)
 
 type setupUpdate struct {
 	percent int
@@ -26,11 +30,20 @@ type setupUpdate struct {
 }
 
 var (
-	setupButton, progressBar uintptr
-	setupContext             context.Context
-	setupCancel              context.CancelFunc
-	updates                  = make(chan setupUpdate, 1)
+	setupButton, progressBar, cleanupCheck uintptr
+	setupContext                           context.Context
+	setupCancel                            context.CancelFunc
+	updates                                = make(chan setupUpdate, 1)
 )
+
+func cleanupChoice(ctx context.Context) string {
+	// SendMessage reads the checkbox on the UI thread.
+	checked, _, _ := sendMessage.Call(cleanupCheck, 0xf0, 0, 0) // BM_GETCHECK
+	if checked == 1 && ctx.Err() == nil {
+		return "1"
+	}
+	return "0"
+}
 
 func prepare(ctx context.Context, path string, send func(setupUpdate)) error {
 	cmd := exec.Command(path, "prepare-desktop")
@@ -53,6 +66,10 @@ func prepare(ctx context.Context, path string, send func(setupUpdate)) error {
 	defer stopCancel()
 	scanner := bufio.NewScanner(lines)
 	for scanner.Scan() {
+		if scanner.Text() == "cleanup?" {
+			_, _ = io.WriteString(stop, cleanupChoice(ctx))
+			continue
+		}
 		number, text, ok := strings.Cut(scanner.Text(), "\t")
 		if n, err := strconv.Atoi(number); ok && err == nil && n >= 0 && n <= 100 {
 			send(setupUpdate{percent: n, text: text})
@@ -80,6 +97,7 @@ func startSetup(hwnd uintptr) {
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	setupContext, setupCancel = ctx, cancel
+	sendMessage.Call(cleanupCheck, 0xf1, 0, 0) // BM_SETCHECK: keep by default
 	setText(setupButton, "取消")
 	setText(status, "正在检查 ChatGPT 安装状态…")
 	sendMessage.Call(progressBar, 0x402, 0, 0) // PBM_SETPOS
@@ -101,6 +119,7 @@ func updateSetup(hwnd uintptr, u setupUpdate) {
 		setText(status, u.text)
 		sendMessage.Call(progressBar, 0x402, uintptr(u.percent), 0)
 		user32.NewProc("ShowWindow").Call(progressBar, 5)
+		user32.NewProc("ShowWindow").Call(cleanupCheck, 5)
 		if u.percent == 100 {
 			setText(setupButton, "停止等待")
 		}
@@ -111,12 +130,15 @@ func updateSetup(hwnd uintptr, u setupUpdate) {
 	setupContext, setupCancel = nil, nil
 	setText(setupButton, "安装并配置")
 	user32.NewProc("ShowWindow").Call(progressBar, 0)
+	user32.NewProc("ShowWindow").Call(cleanupCheck, 0)
 	if canceled {
 		setText(status, "已停止。需要继续时，请再点「安装并配置」。")
 		return
 	}
 	if u.err == nil {
 		// Recheck the executable and manifest after a potentially long download.
+		setText(status, "正在打开配置终端…")
+		user32.NewProc("SetForegroundWindow").Call(hwnd)
 		u.err = run("gui-connect", openHelper)
 	}
 	if u.err != nil {

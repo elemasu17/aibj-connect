@@ -3,6 +3,7 @@
 package main
 
 import (
+	"context"
 	"crypto/sha256"
 	"debug/pe"
 	"encoding/hex"
@@ -345,6 +346,12 @@ func main() {
 		nameWidth := measure(fonts.heading, app[0]) + s(4)
 		textLabel(hwnd, app[0], ssCenterImage, s(36), top+s(10), nameWidth, s(22), fonts.heading, roleFg, roleCard)
 		textLabel(hwnd, app[1], ssCenterImage, s(36)+nameWidth+s(8), top+s(11), s(200), s(20), fonts.small, roleMuted, roleCard)
+		if row == 0 {
+			// WS_TABSTOP | BS_AUTOCHECKBOX, visible only during a new installation.
+			cleanupCheck = child(hwnd, "BUTTON", "安装后清理安装包", 0x10003, s(332), top+s(10), s(132), s(22), cleanupCheckID, fonts.small)
+			looks[cleanupCheck] = [2]role{roleMuted, roleCard}
+			user32.NewProc("ShowWindow").Call(cleanupCheck, 0)
+		}
 		ids := [...]uintptr{1, 2, 3}
 		if row == 1 {
 			ids = [...]uintptr{claudeButtonID, claudeButtonID + 1, claudeButtonID + 2}
@@ -416,6 +423,21 @@ func main() {
 		}
 		updateSetup(hwnd, setupUpdate{percent: 42, text: "正在下载 ChatGPT"})
 		if n, _, _ := sendMessage.Call(progressBar, 0x408, 0, 0); n != 42 { // PBM_GETPOS
+			os.Exit(5)
+		}
+		ctx, cancel := context.WithCancel(context.Background())
+		// Check the control's own WS_VISIBLE bit. In a noninteractive test
+		// session Windows may keep the entire parent window hidden.
+		const gwlStyle = ^uintptr(15) // GWL_STYLE = -16
+		if style, _, _ := user32.NewProc("GetWindowLongW").Call(cleanupCheck, gwlStyle); style&0x10000000 == 0 || cleanupChoice(ctx) != "0" {
+			os.Exit(5)
+		}
+		sendMessage.Call(cleanupCheck, 0xf5, 0, 0) // BM_CLICK
+		if cleanupChoice(ctx) != "1" {
+			os.Exit(5)
+		}
+		cancel()
+		if cleanupChoice(ctx) != "0" {
 			os.Exit(5)
 		}
 		// Update progress reaches the bar, and the launcher knows its own file.

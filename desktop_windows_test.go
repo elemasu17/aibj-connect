@@ -23,15 +23,19 @@ func TestWindowsRejectUnsignedMSIX(t *testing.T) {
 	// the shell handoff as a safeguard if Windows unexpectedly accepts it.
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
-	if err := verifyAndOpenMSIX(ctx, path, func(p string) error { return checkMSIXIdentity(p, runtime.GOARCH) }); err == nil || !strings.Contains(err.Error(), "数字签名校验失败") {
+	if err := openVerifiedMSIX(ctx, path, func(p string) error { return checkMSIXIdentity(p, runtime.GOARCH) }, nil); err == nil || !strings.Contains(err.Error(), "数字签名校验失败") {
 		t.Fatalf("unsigned MSIX: %v", err)
 	}
 }
 
 func TestWindowsDesktopPackageRegistration(t *testing.T) {
 	// Reading the registered app must work without elevation, including on a clean runner.
-	if _, err := officialDesktopInstalled(); err != nil {
+	if installed, err := officialDesktopInstalled(); err != nil {
 		t.Fatal(err)
+	} else if installed {
+		if app, err := installedDesktop(); err != nil || !filepath.IsAbs(app.exe) || !strings.HasPrefix(app.appID, storeFamily+"!") {
+			t.Fatalf("registered desktop: %+v, %v", app, err)
+		}
 	}
 }
 
@@ -107,13 +111,10 @@ func TestWindowsDesktopHelperInstall(t *testing.T) {
 	}
 }
 
-// Use two copies of this test binary so the restart also encounters a running
+// Use two copies of this test binary so setup also encounters a running
 // executable with the same name outside the package. Never open a real client.
-func TestWindowsDesktopRestart(t *testing.T) {
-	if os.Getenv("AIBJ_RESTART_FIXTURE") == "1" {
-		time.Sleep(30 * time.Second)
-		return
-	}
+func desktopFixture(t *testing.T) (windowsDesktop, windowsDesktop, func(string)) {
+	t.Helper()
 	dir := t.TempDir()
 	const name = "aibj-restart-fixture.exe"
 	manifest := `<Package><Applications><Application Id="Desktop" Executable="app\` + name + `"/></Applications></Package>`
@@ -151,6 +152,17 @@ func TestWindowsDesktopRestart(t *testing.T) {
 		t.Cleanup(func() { _ = cmd.Process.Kill(); _ = cmd.Wait() })
 	}
 	start(other)
+	cli := app
+	cli.exe = other
+	return app, cli, start
+}
+
+func TestWindowsDesktopRestart(t *testing.T) {
+	if os.Getenv("AIBJ_RESTART_FIXTURE") == "1" {
+		time.Sleep(30 * time.Second)
+		return
+	}
+	app, cli, start := desktopFixture(t)
 	for _, running := range []bool{false, true} {
 		if found, err := app.processes(false); err != nil || found != running {
 			t.Fatalf("before restart: running=%t err=%v", found, err)
@@ -165,9 +177,75 @@ func TestWindowsDesktopRestart(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	app.exe = other
-	if found, err := app.processes(false); err != nil || !found {
+	if found, err := cli.processes(false); err != nil || !found {
 		t.Fatalf("unrelated process did not survive restart: %t err=%v", found, err)
+	}
+}
+
+func TestWindowsDesktopInstall(t *testing.T) {
+	app, cli, start := desktopFixture(t)
+	report := func(int, string) {}
+	t.Run("installer still open", func(t *testing.T) {
+		ctx, cancel := context.WithTimeout(context.Background(), 4*time.Second)
+		defer cancel()
+		start(app.exe)
+		probes := 0
+		err := installChatGPT(ctx, report, func() error {
+			<-ctx.Done() // App Installer hasn't returned to ShellExecute yet.
+			return ctx.Err()
+		}, func() (windowsDesktop, error) {
+			probes++
+			if probes == 1 {
+				return windowsDesktop{}, errDesktopMissing
+			}
+			return app, nil
+		})
+		if err != nil || probes != 2 {
+			t.Fatalf("probes=%d, err=%v", probes, err)
+		}
+		if found, err := app.processes(false); err != nil || found {
+			t.Fatalf("auto-launched desktop still running: %t, %v", found, err)
+		}
+	})
+	t.Run("launch after registration", func(t *testing.T) {
+		done := make(chan error, 1)
+		ctx, cancel := context.WithCancel(context.Background())
+		defer cancel()
+		go func() { done <- closeNewDesktop(ctx, app, 3*time.Second) }()
+		time.Sleep(350 * time.Millisecond)
+		start(app.exe)
+		if err := <-done; err != nil {
+			t.Fatal(err)
+		}
+		if found, err := app.processes(false); err != nil || found {
+			t.Fatalf("late launch still running: %t, %v", found, err)
+		}
+	})
+	t.Run("auto-launch disabled", func(t *testing.T) {
+		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+		defer cancel()
+		if err := closeNewDesktop(ctx, app, 100*time.Millisecond); err != nil {
+			t.Fatal(err)
+		}
+	})
+	t.Run("canceled", func(t *testing.T) {
+		ctx, cancel := context.WithCancel(context.Background())
+		cancel()
+		if err := closeNewDesktop(ctx, cli, time.Second); !errors.Is(err, context.Canceled) {
+			t.Fatal(err)
+		}
+	})
+	t.Run("shell failed", func(t *testing.T) {
+		want := errors.New("cannot open installer")
+		err := installChatGPT(context.Background(), report, func() error { return want }, func() (windowsDesktop, error) {
+			return windowsDesktop{}, errDesktopMissing
+		})
+		if !errors.Is(err, want) {
+			t.Fatal(err)
+		}
+	})
+	if found, err := cli.processes(false); err != nil || !found {
+		t.Fatalf("unrelated process did not survive installation: %t, %v", found, err)
 	}
 }
 
