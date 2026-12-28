@@ -3,12 +3,18 @@ package main
 import (
 	"bufio"
 	"context"
+	"crypto/ed25519"
+	"crypto/rand"
+	"encoding/base64"
+	"encoding/json"
 	"errors"
 	"net/http"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"aibj.cc/tools/aibj-connect/internal/claudemirror"
 )
 
 func TestClaudeOfflinePlatformsAndVersions(t *testing.T) {
@@ -184,5 +190,41 @@ func TestClaudeOfflineFlow(t *testing.T) {
 	err := setupClaudeDesktop(context.Background(), "claude-desktop-connect", env, "/helper", claudeFromMirror, false, setupOptions{interactive: true}, bufio.NewReader(strings.NewReader("y\ny\n")), relay{}, &memoryVault{})
 	if !errors.Is(err, fail) || len(calls) != 0 {
 		t.Fatal(err, calls)
+	}
+}
+
+func TestClaudeOfflineSameNameAcrossArchitectures(t *testing.T) {
+	pub, key, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	index := claudemirror.Index{Purpose: claudemirror.Purpose, Version: "20.3155.2", Files: map[string]claudemirror.File{}}
+	for i, platform := range []string{"darwin/universal/dmg", "win32/x64/msix", "win32/arm64/msix", "darwin/x64/offline", "darwin/arm64/offline", "win32/x64/offline", "win32/arm64/offline"} {
+		suffix := ".msix"
+		if strings.HasPrefix(platform, "darwin/") {
+			suffix = ".dmg"
+		}
+		if strings.HasSuffix(platform, "/offline") {
+			suffix = "-offline" + suffix
+		}
+		index.Files[platform] = claudemirror.File{Name: "Claude-" + strings.Repeat("a", 40) + suffix, SHA256: strings.Repeat("b", 64), Size: 2500000000 + int64(i)}
+	}
+	raw, _ := json.Marshal(index)
+	signed, err := claudemirror.Sign(raw, key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	public := base64.StdEncoding.EncodeToString(pub)
+	links := map[string]bool{}
+	for platform, file := range index.Files {
+		got, err := mirrorRelease(signed, platform, public)
+		want := "https://dl.nfcshare.cn/claude-desktop/" + strings.ReplaceAll(platform, "/", "-") + "/" + file.Name
+		if err != nil || got.link != want || links[got.link] || got.size != file.Size || got.sha256 != file.SHA256 {
+			t.Fatal(platform, got, err)
+		}
+		links[got.link] = true
+	}
+	if _, err := mirrorRelease(signed, "../darwin", public); err == nil {
+		t.Fatal("unknown platform")
 	}
 }

@@ -109,7 +109,9 @@ def main(work):
         index['files'][platform] = dict(name=name, size=size, sha256=h.hexdigest())
         print('Uploading', platform, size, flush=True)
         start = time.monotonic()
-        retry(['rsync', '--partial', '--checksum', path, 'origin:'+name])
+        # Different architectures may use the same upstream basename.
+        target = platform.replace('/', '-') + '-' + name
+        retry(['rsync', '--partial', '--checksum', path, 'origin:'+target])
         print(f'Uploaded {platform} at {size*8/1e6/(time.monotonic()-start):.2f} Mbit/s', flush=True)
         path.unlink()
     (work/'index.json').write_text(json.dumps(index))

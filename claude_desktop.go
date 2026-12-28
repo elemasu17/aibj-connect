@@ -113,7 +113,9 @@ func mirrorRelease(raw []byte, platform, public string) (claudeDesktopRelease, e
 	if !ok {
 		return claudeDesktopRelease{}, errors.New("AIBJ 镜像暂无此系统的安装包")
 	}
-	return claudeDesktopRelease{version: index.Version, link: claudeMirrorBase + f.Name, source: "AIBJ 镜像", size: f.Size, sha256: f.SHA256}, nil
+	// The upstream basename is only unique within a platform.
+	link := claudeMirrorBase + strings.ReplaceAll(platform, "/", "-") + "/" + f.Name
+	return claudeDesktopRelease{version: index.Version, link: link, source: "AIBJ 镜像", size: f.Size, sha256: f.SHA256}, nil
 }
 
 func latestClaudeDesktop(ctx context.Context, transport http.RoundTripper, source claudeSource, platform string) (claudeDesktopRelease, error) {
