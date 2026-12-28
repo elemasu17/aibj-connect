@@ -19,6 +19,8 @@ import (
 // Allow space for the installed application and extraction in addition to the cached installer.
 const offlineInstallSpace = 6 << 30
 
+var errAlreadyOffline = errors.New("已是当前版本的 Claude 离线版")
+
 var errOfflineSpace = errors.New("磁盘空间不足，安装 Claude 离线版需要约 9 GB 可用空间")
 
 const offlineQuestion = "当前网络无法下载 Claude 组件，对话无法开始。是否改装离线版（约 2.5 GB）？"
@@ -211,7 +213,7 @@ func registeredClaudeVersion(name string) (string, error) {
 	return parts[1], err
 }
 
-func offlineUpgradeAllowed(goos, installed, available string) error {
+func offlineUpgradeAllowed(installed, available string, allowSame bool) error {
 	if installed == "" {
 		return nil
 	}
@@ -219,7 +221,7 @@ func offlineUpgradeAllowed(goos, installed, available string) error {
 	if err != nil {
 		return err
 	}
-	if cmp > 0 || (goos == "windows" && cmp == 0) {
+	if cmp > 0 || (!allowSame && cmp == 0) {
 		return errors.New("暂无可替换的新版 Claude 离线包，已保留当前版本。请在网络恢复或新版发布后重试")
 	}
 	return nil

@@ -84,6 +84,25 @@ func verifyAndOpenMSIX(ctx context.Context, path string, identity func(string) e
 }
 
 func openVerifiedMSIX(ctx context.Context, path string, identity func(string) error, beforeOpen func() error) error {
+	return withVerifiedMSIX(ctx, path, identity, func(name *uint16) error {
+		// The MSIX file association can delegate to a COM shell extension.
+		runtime.LockOSThread()
+		defer runtime.UnlockOSThread()
+		err := windows.CoInitializeEx(0, windows.COINIT_APARTMENTTHREADED|windows.COINIT_DISABLE_OLE1DDE)
+		if err != nil && err != syscall.Errno(windows.S_FALSE) {
+			return err
+		}
+		defer windows.CoUninitialize()
+		if beforeOpen != nil {
+			if err := beforeOpen(); err != nil {
+				return err
+			}
+		}
+		return windows.ShellExecute(0, nil, name, nil, nil, windows.SW_SHOWNORMAL)
+	})
+}
+
+func withVerifiedMSIX(ctx context.Context, path string, identity func(string) error, use func(*uint16) error) error {
 	name, err := windows.UTF16PtrFromString(path)
 	if err != nil {
 		return err
@@ -115,18 +134,5 @@ func openVerifiedMSIX(ctx context.Context, path string, identity func(string) er
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	// The MSIX file association can delegate to a COM shell extension.
-	runtime.LockOSThread()
-	defer runtime.UnlockOSThread()
-	err = windows.CoInitializeEx(0, windows.COINIT_APARTMENTTHREADED|windows.COINIT_DISABLE_OLE1DDE)
-	if err != nil && err != syscall.Errno(windows.S_FALSE) {
-		return err
-	}
-	defer windows.CoUninitialize()
-	if beforeOpen != nil {
-		if err := beforeOpen(); err != nil {
-			return err
-		}
-	}
-	return windows.ShellExecute(0, nil, name, nil, nil, windows.SW_SHOWNORMAL)
+	return use(name)
 }

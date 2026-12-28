@@ -145,7 +145,10 @@ func downloadAndInstallClaudeDesktop(ctx context.Context, source claudeSource, r
 		return err
 	}
 	if offline {
-		if err := offlinePreflight(cache, release); err != nil {
+		if err := offlinePreflight(cache, release); errors.Is(err, errAlreadyOffline) {
+			fmt.Fprintln(os.Stderr, err)
+			return nil
+		} else if err != nil {
 			return err
 		}
 	}
@@ -154,19 +157,7 @@ func downloadAndInstallClaudeDesktop(ctx context.Context, source claudeSource, r
 		return err
 	}
 	defer os.RemoveAll(stage)
-	verify := func(p string) error {
-		report(100, "正在核对安装包…")
-		if release.sha256 != "" {
-			if info, err := os.Stat(p); err != nil || info.Size() != release.size {
-				return errors.New("安装包大小与镜像记录不符")
-			}
-			if got, err := installerDigest(p); err != nil || got != release.sha256 {
-				return errors.New("安装包校验值与镜像记录不符")
-			}
-		}
-		return checkClaudeInstaller(p)
-	}
-	path, err := downloadProduct(ctx, nil, "Claude 桌面版", release.source, release.link, stage, report, verify)
+	path, err := downloadClaudeRelease(ctx, release, stage, report)
 	if err != nil {
 		return fmt.Errorf("未能下载 Claude 桌面版：%w\n再点一次「安装并配置」会尝试续传。", err)
 	}
@@ -182,6 +173,22 @@ func downloadAndInstallClaudeDesktop(ctx context.Context, source claudeSource, r
 		}
 	}
 	return nil
+}
+
+func downloadClaudeRelease(ctx context.Context, release claudeDesktopRelease, stage string, report desktopProgress) (string, error) {
+	verify := func(p string) error {
+		report(100, "正在核对安装包…")
+		if release.sha256 != "" {
+			if info, err := os.Stat(p); err != nil || info.Size() != release.size {
+				return errors.New("安装包大小与镜像记录不符")
+			}
+			if got, err := installerDigest(p); err != nil || got != release.sha256 {
+				return errors.New("安装包校验值与镜像记录不符")
+			}
+		}
+		return checkClaudeInstaller(p)
+	}
+	return downloadProduct(ctx, nil, "Claude 桌面版", release.source, release.link, stage, report, verify)
 }
 
 func loadClaudeDesktopJournal(path string) (claudeDesktopJournal, bool, error) {
@@ -203,6 +210,24 @@ func validEntryID(id string) bool {
 const claudeRestartQuestion = "需要重启 Claude 桌面版，配置才能生效。是否现在重启？\n\n重启会退出 Claude，进行中的任务会中断。请先保存工作。"
 
 func setupClaudeDesktop(ctx context.Context, action string, env claudeDesktopEnv, helper string, source claudeSource, sourceSet bool, options setupOptions, in *bufio.Reader, r relay, v vault) error {
+	if action == "claude-desktop-connect" || action == "claude-desktop-undo" {
+		if err := os.MkdirAll(filepath.Dir(env.journal), 0700); err != nil {
+			return err
+		}
+		lock := flock.New(env.journal + ".lock")
+		if ok, err := lock.TryLock(); err != nil || !ok {
+			if err == nil {
+				err = errors.New("另一个安装器正在配置 Claude 桌面版")
+			}
+			return err
+		}
+		defer lock.Unlock()
+		if runtime.GOOS == "windows" {
+			if err := restoreClaudeProfile(filepath.Dir(env.library)); err != nil {
+				return err
+			}
+		}
+	}
 	j, found, err := loadClaudeDesktopJournal(env.journal)
 	if err != nil {
 		return err
@@ -237,17 +262,6 @@ func setupClaudeDesktop(ctx context.Context, action string, env claudeDesktopEnv
 	default:
 		return errors.New("未知操作")
 	}
-	if err := os.MkdirAll(filepath.Dir(env.journal), 0700); err != nil {
-		return err
-	}
-	lock := flock.New(env.journal + ".lock")
-	if ok, err := lock.TryLock(); err != nil || !ok {
-		if err == nil {
-			err = errors.New("另一个安装器正在配置 Claude 桌面版")
-		}
-		return err
-	}
-	defer lock.Unlock()
 	if action == "claude-desktop-undo" {
 		if !confirm(in, "从 Claude 桌面版移除 AIBJ 配置并切回原来的配置，同时移除本机关联？Claude 桌面版保留，服务端密钥需在账户中撤销。") {
 			return errors.New("操作已取消")
@@ -267,8 +281,15 @@ func setupClaudeDesktop(ctx context.Context, action string, env claudeDesktopEnv
 
 	fmt.Fprintln(os.Stderr, "Claude 的对话和你交给它处理的文件内容将发往 "+relayHost+"，按「"+claudeGroupLabel+"」分组计费。")
 	consent := "同意安装并配置 Claude 桌面版？"
+	question := offlineQuestion
 	if source == claudeOffline {
 		consent = "同意安装并配置 Claude 离线版（约 2.5 GB），并重启 Claude？"
+	}
+	if runtime.GOOS == "windows" {
+		question = "当前网络无法下载 Claude 组件，是否改装离线版（约 2.5 GB，Windows 11 同版会备份后重装）？"
+		if source == claudeOffline {
+			consent = "同意安装并重启 Claude 离线版（约 2.5 GB，Windows 11 同版会备份后重装）？"
+		}
 	}
 	if !options.yes && !confirm(in, consent) {
 		return errors.New("操作已取消")
@@ -281,7 +302,7 @@ func setupClaudeDesktop(ctx context.Context, action string, env claudeDesktopEnv
 	// Windows installation must choose before registering a same-version MSIX.
 	offerOffline := func() bool {
 		return options.interactive && !options.yes && env.needsOffline != nil &&
-			env.needsOffline(ctx, filepath.Dir(env.library), installed) && confirm(in, offlineQuestion)
+			env.needsOffline(ctx, filepath.Dir(env.library), installed) && confirm(in, question)
 	}
 	offline := source == claudeOffline
 	if installed {

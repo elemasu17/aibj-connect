@@ -32,7 +32,7 @@ func verifyClaudeApp(app string) error {
 
 func claudeAppCandidates() []string {
 	home, _ := os.UserHomeDir()
-	return []string{"/Applications/Claude.app", filepath.Join(home, "Applications", "Claude.app")}
+	return []string{systemClaude, filepath.Join(home, "Applications", "Claude.app")}
 }
 
 func claudeDesktopApp() string {
@@ -76,7 +76,7 @@ func macClaudeDestination(offline bool, version string) (string, bool, error) {
 			if err != nil {
 				return "", false, err
 			}
-			return app, true, offlineUpgradeAllowed("darwin", current, version)
+			return app, true, offlineUpgradeAllowed(current, version, true)
 		}
 	}
 	home, err := os.UserHomeDir()
@@ -96,7 +96,7 @@ func offlinePreflight(cache string, release claudeDesktopRelease) error {
 		return err
 	}
 	apps := filepath.Dir(dest)
-	if os.MkdirAll(apps, 0755) != nil || unix.Access(apps, unix.W_OK|unix.X_OK) != nil {
+	if dest != systemClaude && (os.MkdirAll(apps, 0755) != nil || unix.Access(apps, unix.W_OK|unix.X_OK) != nil) {
 		return errors.New("没有应用程序目录的写入权限，未更改 Claude")
 	}
 	var a, c unix.Statfs_t
@@ -161,6 +161,9 @@ func installClaudeDesktop(ctx context.Context, image string, report desktopProgr
 		return err
 	}
 	stage, err := os.MkdirTemp(apps, ".aibj-claude-")
+	if replace && dest == systemClaude && errors.Is(err, os.ErrPermission) {
+		return authorizeClaudeReplacement(ctx, source, dest, version, report)
+	}
 	if err != nil {
 		return err
 	}
@@ -188,7 +191,18 @@ func installClaudeDesktop(ctx context.Context, image string, report desktopProgr
 	if current, ok, err := macClaudeDestination(true, version); err != nil || !ok || current != dest {
 		return errors.New("Claude 安装状态已变化，保留现有应用")
 	}
-	keep, err = swapClaudeBundle(copied, dest, verifyClaudeApp, func(a, b string) error { return unix.RenamexNp(a, b, unix.RENAME_SWAP) })
+	var denied bool
+	keep, err = swapClaudeBundle(copied, dest, verifyClaudeApp, func(a, b string) error {
+		err := unix.RenamexNp(a, b, unix.RENAME_SWAP)
+		denied = errors.Is(err, os.ErrPermission)
+		return err
+	})
+	if denied && !keep && dest == systemClaude {
+		if err := os.RemoveAll(stage); err != nil {
+			return err
+		}
+		return authorizeClaudeReplacement(ctx, source, dest, version, report)
+	}
 	return err
 }
 

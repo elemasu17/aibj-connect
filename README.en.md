@@ -42,7 +42,10 @@ The "Claude 桌面版" row in the helper window installs Anthropic's official Cl
 2. **Connect your AIBJ account.** Sign in, register or import an API key, as for Codex. Claude uses a key in the 正价Kiro-Claude group.
 3. **Restart Claude.** The helper offers to restart it. On the sign-in screen, choose the AIBJ configuration. Don't sign in with an Anthropic account.
 
-**If Claude cannot download its runtime**, the helper offers the offline installer (about 2.5 GB). Save your work before accepting. The helper will install and restart Claude. You can also click 安装并配置 again on an existing installation. Windows requires a newer offline package and keeps the existing app installed. On Mac, the helper leaves the app in place if it lacks write access.
+**If Claude cannot download its runtime**, the helper offers the offline installer (about 2.5 GB). Save your work before accepting. The helper will install and restart Claude. You can also click 安装并配置 again on an existing installation.
+
+- On Windows 11, replacing a standard installation with the same version requires a reinstall. The helper verifies an additional standard installer (about 320 MB) and backs up the local profile before removing the app. If installation fails, it attempts to restore the standard version and profile. Windows 10 only allows upgrades.
+- On Mac, if replacing Claude in Applications requires administrator access, macOS asks for approval. Canceling keeps the original app.
 
 Use AIBJ Connect for subsequent offline updates. The helper leaves Claude’s automatic update settings unchanged. The offline package includes the runtime. Chatting through AIBJ still requires an internet connection.
 

@@ -7,6 +7,7 @@ import (
 	"errors"
 	"io"
 	"net/http"
+	"strings"
 )
 
 // Only the native x64 and ARM64 helpers are shipped. Never accept a download
@@ -41,13 +42,21 @@ func checkMSIXIdentity(path, arch string) error {
 
 // checkPackageIdentity requires one Identity element with this name, publisher and architecture.
 func checkPackageIdentity(path, arch, name, publisher string) error {
+	return checkMSIXRelease(path, arch, name, publisher, "", false)
+}
+
+func checkMSIXRelease(path, arch, name, publisher, version string, offline bool) error {
 	z, err := zip.OpenReader(path)
 	if err != nil {
 		return err
 	}
 	defer z.Close()
 	var manifest *zip.File
+	var preseed bool
 	for _, f := range z.File {
+		if f.UncompressedSize64 > 0 && strings.HasPrefix(strings.ToLower(f.Name), "app/resources/preseed/claude-code/") {
+			preseed = true
+		}
 		if f.Name == "AppxManifest.xml" {
 			if manifest != nil || f.UncompressedSize64 > 2<<20 {
 				return errors.New("安装包清单异常")
@@ -70,6 +79,7 @@ func checkPackageIdentity(path, arch, name, publisher string) error {
 	var pkg struct {
 		XMLName  xml.Name `xml:"Package"`
 		Identity []struct {
+			Version   string `xml:"Version,attr"`
 			Name      string `xml:"Name,attr"`
 			Publisher string `xml:"Publisher,attr"`
 			Arch      string `xml:"ProcessorArchitecture,attr"`
@@ -79,6 +89,9 @@ func checkPackageIdentity(path, arch, name, publisher string) error {
 		return errors.New("无法识别安装包清单")
 	}
 	id := pkg.Identity[0]
+	if version != "" && (id.Version != version+".0" || preseed != offline) {
+		return errors.New("Claude 安装包的版本或预装组件不符")
+	}
 	// The publisher's hash forms the package family ID, such as 2p2nqsd0c76g0.
 	if id.Name != name || id.Publisher != publisher ||
 		!(arch == "amd64" && id.Arch == "x64" || arch == "arm64" && id.Arch == "arm64") {

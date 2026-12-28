@@ -38,7 +38,7 @@ func TestClaudeOfflinePlatformsAndVersions(t *testing.T) {
 		{"windows", "", "20.3155.9", true}, {"darwin", "20.3155.9", "20.3155.9", true}, {"darwin", "20.3155.10", "20.3155.9", false},
 		{"windows", "invalid", "20.3155.8", false},
 	} {
-		if (offlineUpgradeAllowed(tc.system, tc.current, tc.target) == nil) != tc.allowed {
+		if (offlineUpgradeAllowed(tc.current, tc.target, tc.system == "darwin") == nil) != tc.allowed {
 			t.Fatal(tc)
 		}
 	}

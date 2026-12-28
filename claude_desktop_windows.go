@@ -54,19 +54,52 @@ func currentClaudeVersion() (string, error) {
 	return registeredClaudeVersion(name)
 }
 
-func offlinePreflight(cache string, release claudeDesktopRelease) error {
+func windows11Desktop() bool {
+	v := windows.RtlGetVersion()
+	return allowClaudeReinstall(v.BuildNumber, v.ProductType)
+}
+
+func windowsOfflinePlan(version string) (windowsOfflineAction, error) {
 	current, err := currentClaudeVersion()
+	if err != nil {
+		return keepClaude, err
+	}
+	var seeded bool
+	if current == version+".0" {
+		resources, err := claudeResources()
+		if err != nil {
+			return keepClaude, err
+		}
+		_, err = os.Stat(filepath.Join(resources, "preseed", "claude-code"))
+		// An unreadable or incomplete installation must never trigger removal.
+		if err == nil {
+			if !preseeded(resources) {
+				return keepClaude, errors.New("无法确认 Claude 离线组件，已保留当前版本")
+			}
+			seeded = true
+		} else if !errors.Is(err, os.ErrNotExist) {
+			return keepClaude, err
+		}
+	}
+	return planWindowsOffline(current, version, windows11Desktop(), seeded)
+}
+
+func offlinePreflight(cache string, release claudeDesktopRelease) error {
+	action, err := windowsOfflinePlan(release.version)
 	if err != nil {
 		return err
 	}
-	if err := offlineUpgradeAllowed("windows", current, release.version); err != nil {
-		return err
+	if action == keepClaude {
+		return errAlreadyOffline
 	}
 	apps, err := windows.GetWindowsDirectory()
 	if err != nil {
 		return err
 	}
 	need := uint64(release.size)
+	if action == reinstallClaude {
+		need += 512 << 20
+	}
 	if strings.EqualFold(filepath.VolumeName(cache), filepath.VolumeName(apps)) {
 		need += offlineInstallSpace
 	}
@@ -90,7 +123,7 @@ func stopForClaudeUpgrade(version string) error {
 	if err != nil || current == "" {
 		return err
 	}
-	if err := offlineUpgradeAllowed("windows", current, version); err != nil {
+	if err := offlineUpgradeAllowed(current, version, false); err != nil {
 		return err
 	}
 	app, err := installedPackage(claudeFamily, false)
@@ -108,11 +141,23 @@ func installClaudeDesktop(ctx context.Context, path string, report desktopProgre
 	if err := os.WriteFile(path+":Zone.Identifier", []byte(zone), 0600); err != nil {
 		return fmt.Errorf("无法标记安装包的下载来源：%w", err)
 	}
+	identity := func(p string) error {
+		return checkMSIXRelease(p, runtime.GOARCH, claudeMSIXName, claudeMSIXPublisher, version, offline)
+	}
 	var beforeOpen func() error
 	if offline {
+		action, err := windowsOfflinePlan(version)
+		if err != nil || action == keepClaude {
+			return err
+		}
+		if action == reinstallClaude {
+			return withVerifiedMSIX(ctx, path, identity, func(*uint16) error {
+				return reinstallClaudeDesktop(ctx, path, version, report)
+			})
+		}
 		beforeOpen = func() error { return stopForClaudeUpgrade(version) }
 	}
-	if err := openVerifiedMSIX(ctx, path, checkClaudeInstaller, beforeOpen); err != nil {
+	if err := openVerifiedMSIX(ctx, path, identity, beforeOpen); err != nil {
 		return fmt.Errorf("无法验证或打开 Claude 安装包：%w", err)
 	}
 	report(100, "请在 Windows 安装窗口点「安装」，装好后将自动继续。")
