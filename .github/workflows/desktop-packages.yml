@@ -27,7 +27,7 @@ jobs:
         with:
           go-version-file: go.mod
       - name: Verify console input and configuration recovery on Windows
-        run: go test -run 'Test(ClaudeDesktop.*|ClaudeOffline.*|ClaudeRuntime.*|ClaudeComponent.*|AuthorizedKeyAppliesConfigWithoutSecondApplicationPrompt|ActivationCompletesBeforeAutomaticApply|CompletionAfterConfigReadback|ConsoleInputDoesNotConsumeTheNextAnswer|AccountMenuArrows|ManualAuthChoice|PreflightBeforeSetup|SelectedRelay|Managed.*|Repair.*|GatewayTest.*|WindowsDesktopRepairConsent|WindowsDesktopPackageRegistration|WindowsDesktopRestart|WindowsDesktopHelperInstall|WindowsConnectRequiresDesktop|WindowsRejectUnsignedMSIX|DesktopMSIXDownload.*|InstallerDownload.*|Update.*|NewerTag)$' .
+        run: go test -run 'Test(ClaudeDesktop.*|ClaudeOffline.*|ClaudeRuntime.*|ClaudeComponent.*|AuthorizedKeyAppliesConfigWithoutSecondApplicationPrompt|ActivationCompletesBeforeAutomaticApply|CompletionAfterConfigReadback|ConsoleInputDoesNotConsumeTheNextAnswer|AccountMenuArrows|ManualAuthChoice|PreflightBeforeSetup|SelectedRelay|Managed.*|Repair.*|GatewayTest.*|WindowsDesktopRepairConsent|WindowsDesktopPackageRegistration|WindowsDesktopRestart|WindowsDesktopInstall|WindowsDesktopHelperInstall|WindowsConnectRequiresDesktop|WindowsRejectUnsignedMSIX|DesktopMSIXDownload.*|InstallerDownload.*|Update.*|NewerTag)$' .
       - uses: actions/download-artifact@v4
         with:
           name: desktop-packages
