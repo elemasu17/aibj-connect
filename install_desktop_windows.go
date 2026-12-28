@@ -80,6 +80,10 @@ func prepareDesktop() error {
 }
 
 func verifyAndOpenMSIX(ctx context.Context, path string, identity func(string) error) error {
+	return openVerifiedMSIX(ctx, path, identity, nil)
+}
+
+func openVerifiedMSIX(ctx context.Context, path string, identity func(string) error, beforeOpen func() error) error {
 	name, err := windows.UTF16PtrFromString(path)
 	if err != nil {
 		return err
@@ -119,5 +123,10 @@ func verifyAndOpenMSIX(ctx context.Context, path string, identity func(string) e
 		return err
 	}
 	defer windows.CoUninitialize()
+	if beforeOpen != nil {
+		if err := beforeOpen(); err != nil {
+			return err
+		}
+	}
 	return windows.ShellExecute(0, nil, name, nil, nil, windows.SW_SHOWNORMAL)
 }

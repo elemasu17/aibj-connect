@@ -10,7 +10,7 @@ param(
     [switch]$Reconfigure,
     [string]$Archive,
     [switch]$VerifyOnly,
-    [ValidateSet('mirror','official')] [string]$DownloadSource
+    [ValidateSet('mirror','official','offline')] [string]$DownloadSource
 )
 $ErrorActionPreference = 'Stop'
 if (!$VerifyOnly -and $Action -eq 'connect') {

@@ -2,7 +2,6 @@ package main
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -12,6 +11,9 @@ import (
 	"regexp"
 	"strings"
 	"time"
+
+	"aibj.cc/tools/aibj-connect/internal/claudemirror"
+	"aibj.cc/tools/aibj-connect/internal/updatekey"
 )
 
 // Claude Desktop installers come from Anthropic's download host or from the
@@ -20,7 +22,7 @@ import (
 const (
 	claudeOfficialAPI = "https://api.anthropic.com/api/desktop/"
 	claudeOfficialCDN = "downloads.claude.ai"
-	claudeMirrorBase  = "https://aibj.me/downloads/claude-desktop/"
+	claudeMirrorBase  = "https://dl.nfcshare.cn/claude-desktop/"
 	claudeMirrorIndex = claudeMirrorBase + "latest.json"
 )
 
@@ -29,6 +31,7 @@ type claudeSource string
 const (
 	claudeFromMirror   claudeSource = "mirror"
 	claudeFromOfficial claudeSource = "official"
+	claudeOffline      claudeSource = "offline"
 )
 
 var claudeSources = []struct {
@@ -43,10 +46,10 @@ func parseClaudeSource(s string) (claudeSource, error) {
 	switch claudeSource(strings.ToLower(s)) {
 	case "", claudeFromMirror:
 		return claudeFromMirror, nil
-	case claudeFromOfficial:
-		return claudeFromOfficial, nil
+	case claudeFromOfficial, claudeOffline:
+		return claudeSource(strings.ToLower(s)), nil
 	}
-	return "", errors.New("下载来源仅支持 mirror 或 official")
+	return "", errors.New("下载来源仅支持 mirror、official 或 offline")
 }
 
 // The platform key matches Anthropic's redirect API: win32/x64/msix, darwin/universal/dmg.
@@ -64,34 +67,53 @@ func claudeDesktopPlatform(goos, goarch string) (string, error) {
 
 type claudeDesktopRelease struct {
 	version, link, source string
+	size                  int64
 	sha256                string // Mirror only; the code signature is checked either way.
 }
 
 var (
 	claudeDesktopVersion = regexp.MustCompile(`^[0-9]{1,4}\.[0-9]{1,6}\.[0-9]{1,6}$`)
-	claudeDesktopFile    = regexp.MustCompile(`^Claude-[0-9a-f]{40}\.(msix|dmg)$`)
+	claudeStandardFile   = regexp.MustCompile(`^Claude-[0-9a-f]{40}\.(msix|dmg)$`)
 )
 
 // Accept only Anthropic's own release layout: /releases/<os>/<arch>/<version>/Claude-<sha1>.<ext>.
 func officialClaudeLink(platform, link string) (claudeDesktopRelease, error) {
 	u, err := url.Parse(link)
 	parts := strings.Split(platform, "/")
-	if err != nil || u.Scheme != "https" || u.Host != claudeOfficialCDN || u.RawQuery != "" || u.User != nil {
+	if len(parts) != 3 || err != nil || u.Scheme != "https" || u.Host != claudeOfficialCDN || u.RawQuery != "" || u.User != nil {
 		return claudeDesktopRelease{}, errors.New("Claude 官网返回的下载地址无效")
 	}
 	segs := strings.Split(strings.TrimPrefix(u.Path, "/"), "/")
 	if len(segs) != 5 || segs[0] != "releases" || segs[1] != parts[0] || segs[2] != parts[1] ||
-		!claudeDesktopVersion.MatchString(segs[3]) || !claudeDesktopFile.MatchString(segs[4]) || path.Ext(segs[4]) != "."+parts[2] {
+		!claudeDesktopVersion.MatchString(segs[3]) || !claudeStandardFile.MatchString(segs[4]) || path.Ext(segs[4]) != "."+parts[2] {
 		return claudeDesktopRelease{}, errors.New("Claude 官网返回的下载地址无效")
 	}
-	return claudeDesktopRelease{segs[3], link, "Claude 官网", ""}, nil
+	return claudeDesktopRelease{version: segs[3], link: link, source: "Claude 官网"}, nil
 }
 
-// The mirror index lists the same release files under the mirror's own path.
-type mirrorIndex struct {
-	Version string
-	Files   map[string]string
-	SHA256  map[string]string
+func claudeOfflinePlatform(goos, arch string) (string, error) {
+	if goos == "windows" {
+		goos = "win32"
+	}
+	if arch == "amd64" {
+		arch = "x64"
+	}
+	if (goos != "win32" && goos != "darwin") || (arch != "arm64" && arch != "x64") {
+		return "", errors.New("此系统没有 Claude 离线版")
+	}
+	return goos + "/" + arch + "/offline", nil
+}
+
+func mirrorRelease(raw []byte, platform, public string) (claudeDesktopRelease, error) {
+	index, err := claudemirror.Verify(raw, public)
+	if err != nil {
+		return claudeDesktopRelease{}, err
+	}
+	f, ok := index.Files[platform]
+	if !ok {
+		return claudeDesktopRelease{}, errors.New("AIBJ 镜像暂无此系统的安装包")
+	}
+	return claudeDesktopRelease{version: index.Version, link: claudeMirrorBase + f.Name, source: "AIBJ 镜像", size: f.Size, sha256: f.SHA256}, nil
 }
 
 func latestClaudeDesktop(ctx context.Context, transport http.RoundTripper, source claudeSource, platform string) (claudeDesktopRelease, error) {
@@ -125,19 +147,11 @@ func latestClaudeDesktop(ctx context.Context, transport http.RoundTripper, sourc
 	}
 	defer res.Body.Close()
 	if res.StatusCode != http.StatusOK {
-		return claudeDesktopRelease{}, fmt.Errorf("AIBJ 镜像返回 HTTP %d。可改选 Claude 官网", res.StatusCode)
+		return claudeDesktopRelease{}, fmt.Errorf("AIBJ 镜像返回 HTTP %d", res.StatusCode)
 	}
-	var index mirrorIndex
-	if json.NewDecoder(io.LimitReader(res.Body, 64<<10)).Decode(&index) != nil || !claudeDesktopVersion.MatchString(index.Version) {
-		return claudeDesktopRelease{}, errors.New("AIBJ 镜像的版本信息无效")
+	raw, err := io.ReadAll(io.LimitReader(res.Body, (64<<10)+1))
+	if err != nil || len(raw) > 64<<10 {
+		return claudeDesktopRelease{}, errors.New("无法读取 Claude 安装包索引")
 	}
-	file := index.Files[platform]
-	if !claudeDesktopFile.MatchString(file) || path.Ext(file) != "."+strings.Split(platform, "/")[2] {
-		return claudeDesktopRelease{}, errors.New("AIBJ 镜像暂无此系统的安装包。可改选 Claude 官网")
-	}
-	sum := strings.ToLower(index.SHA256[platform])
-	if len(sum) != 64 || strings.Trim(sum, "0123456789abcdef") != "" {
-		return claudeDesktopRelease{}, errors.New("AIBJ 镜像缺少安装包校验值")
-	}
-	return claudeDesktopRelease{index.Version, claudeMirrorBase + strings.ReplaceAll(platform, "/", "-") + "/" + file, "AIBJ 镜像", sum}, nil
+	return mirrorRelease(raw, platform, updatekey.Public)
 }

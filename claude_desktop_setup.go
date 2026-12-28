@@ -30,6 +30,7 @@ func isClaudeDesktopAction(action string) bool {
 type claudeDesktopEnv struct {
 	library, journal, account string
 	installed                 func() (bool, error)
+	needsOffline              func(context.Context, string, bool) bool
 	install                   func(ctx context.Context, source claudeSource, report desktopProgress) error
 	restart                   func() error
 	askRestart                func(string) (bool, error)
@@ -38,7 +39,7 @@ type claudeDesktopEnv struct {
 func runClaudeDesktop(action string, args []string) error {
 	fs := flag.NewFlagSet(action, flag.ContinueOnError)
 	auth := fs.String("auth", "", "接入方式 key 或 device")
-	source := fs.String("source", "", "下载来源 mirror（AIBJ 镜像）或 official（Claude 官网）")
+	source := fs.String("source", "", "下载来源 mirror（AIBJ 镜像）、official（Claude 官网）或 offline（离线版）")
 	yes := fs.Bool("yes", false, "自动同意安装和配置")
 	probe := fs.Bool("probe", false, "单独同意发送一次可能计费的模型测试")
 	reconfigure := fs.Bool("reconfigure", false, "从其他第三方配置切换到 AIBJ")
@@ -73,8 +74,8 @@ func runClaudeDesktop(action string, args []string) error {
 	id := digest([]byte(library))[:24]
 	env := claudeDesktopEnv{
 		library: library, account: id,
-		journal:   filepath.Join(app, "AIBJ", "CodexConnect", "data", "claude-desktop-"+id+".json"),
-		installed: claudeDesktopInstalled, install: downloadAndInstallClaudeDesktop,
+		journal:      filepath.Join(app, "AIBJ", "CodexConnect", "data", "claude-desktop-"+id+".json"),
+		needsOffline: needsOffline, installed: claudeDesktopInstalled, install: downloadAndInstallClaudeDesktop,
 		restart: restartClaudeDesktop, askRestart: askDesktopRestart,
 	}
 	interactive := term.IsTerminal(int(os.Stdin.Fd())) && term.IsTerminal(int(os.Stderr.Fd()))
@@ -122,7 +123,11 @@ func chooseClaudeSource(in *bufio.Reader, interactive bool) (claudeSource, error
 }
 
 func downloadAndInstallClaudeDesktop(ctx context.Context, source claudeSource, report desktopProgress) error {
+	offline := source == claudeOffline
 	platform, err := claudeDesktopPlatform(runtime.GOOS, runtime.GOARCH)
+	if offline {
+		platform, err = claudeOfflinePlatform(runtime.GOOS, runtime.GOARCH)
+	}
 	if err != nil {
 		return err
 	}
@@ -139,6 +144,11 @@ func downloadAndInstallClaudeDesktop(ctx context.Context, source claudeSource, r
 	if err := os.MkdirAll(cache, 0700); err != nil {
 		return err
 	}
+	if offline {
+		if err := offlinePreflight(cache, release); err != nil {
+			return err
+		}
+	}
 	stage, err := os.MkdirTemp(cache, "aibj-claude-desktop-")
 	if err != nil {
 		return err
@@ -147,6 +157,9 @@ func downloadAndInstallClaudeDesktop(ctx context.Context, source claudeSource, r
 	verify := func(p string) error {
 		report(100, "正在核对安装包…")
 		if release.sha256 != "" {
+			if info, err := os.Stat(p); err != nil || info.Size() != release.size {
+				return errors.New("安装包大小与镜像记录不符")
+			}
 			if got, err := installerDigest(p); err != nil || got != release.sha256 {
 				return errors.New("安装包校验值与镜像记录不符")
 			}
@@ -155,10 +168,13 @@ func downloadAndInstallClaudeDesktop(ctx context.Context, source claudeSource, r
 	}
 	path, err := downloadProduct(ctx, nil, "Claude 桌面版", release.source, release.link, stage, report, verify)
 	if err != nil {
-		return fmt.Errorf("未能下载 Claude 桌面版：%w\n再点一次「安装并配置」会尝试续传，也可以换一个下载来源。", err)
+		return fmt.Errorf("未能下载 Claude 桌面版：%w\n再点一次「安装并配置」会尝试续传。", err)
 	}
-	if err := installClaudeDesktop(ctx, path, report); err != nil {
+	if err := installClaudeDesktop(ctx, path, report, release.version, offline); err != nil {
 		return err
+	}
+	if offline {
+		fmt.Fprintln(os.Stderr, "已安装离线版，后续更新请通过 AIBJ 助手执行。")
 	}
 	if term.IsTerminal(int(os.Stdin.Fd())) {
 		if err := cleanupProduct(ctx, "Claude 桌面版", path, askInstallerCleanup); err != nil {
@@ -250,17 +266,31 @@ func setupClaudeDesktop(ctx context.Context, action string, env claudeDesktopEnv
 	}
 
 	fmt.Fprintln(os.Stderr, "Claude 的对话和你交给它处理的文件内容将发往 "+relayHost+"，按「"+claudeGroupLabel+"」分组计费。")
-	if !options.yes && !confirm(in, "同意安装并配置 Claude 桌面版？") {
+	consent := "同意安装并配置 Claude 桌面版？"
+	if source == claudeOffline {
+		consent = "同意安装并配置 Claude 离线版（约 2.5 GB），并重启 Claude？"
+	}
+	if !options.yes && !confirm(in, consent) {
 		return errors.New("操作已取消")
 	}
 	installed, err := env.installed()
 	if err != nil {
 		return fmt.Errorf("无法确认 Claude 桌面版的安装状态：%w", err)
 	}
+	// An offline replacement always needs its own explicit choice. A fresh
+	// Windows installation must choose before registering a same-version MSIX.
+	offerOffline := func() bool {
+		return options.interactive && !options.yes && env.needsOffline != nil &&
+			env.needsOffline(ctx, filepath.Dir(env.library), installed) && confirm(in, offlineQuestion)
+	}
+	offline := source == claudeOffline
 	if installed {
 		fmt.Fprintln(os.Stderr, "已检测到 Claude 桌面版。")
 	} else {
-		if !sourceSet {
+		offline = offline || offerOffline()
+		if offline {
+			source = claudeOffline
+		} else if !sourceSet {
 			if source, err = chooseClaudeSource(in, options.interactive && !options.yes); err != nil {
 				return err
 			}
@@ -315,7 +345,19 @@ func setupClaudeDesktop(ctx context.Context, action string, env claudeDesktopEnv
 		fmt.Fprintln(os.Stderr, "Claude 桌面版已接入 AIBJ。")
 	}
 	fmt.Fprintln(os.Stderr, "我的账户与余额兑换："+accountURL)
-	offerClaudeRestart(env, options)
+	if installed && (offline || offerOffline()) {
+		if err := env.install(ctx, claudeOffline, consoleProgress()); err != nil {
+			return err
+		}
+		offline = true
+	}
+	if offline {
+		if err := env.restart(); err != nil {
+			return fmt.Errorf("Claude 已安装，未能自动打开：%w", err)
+		}
+	} else {
+		offerClaudeRestart(env, options)
+	}
 	return nil
 }
 
