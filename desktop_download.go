@@ -88,8 +88,9 @@ func downloadProduct(ctx context.Context, transport http.RoundTripper, product, 
 		return "", errors.New("无法创建安装包文件，请重新运行助手")
 	}
 	client := &http.Client{
-		Transport:     transport,
-		Timeout:       45 * time.Minute,
+		Transport: transport,
+		// fetch resets a one-minute idle timer on every read. Large offline
+		// installers may legitimately take hours on a slow connection.
 		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
 	}
 	d := installerDownload{client: client, link: link, part: cached + ".part", report: report, product: product, source: source}

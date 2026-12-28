@@ -8,7 +8,7 @@ param(
     [switch]$Probe,
     [switch]$DeviceCode,
     [switch]$Reconfigure,
-    [ValidateSet('mirror','official')] [string]$DownloadSource
+    [ValidateSet('mirror','official','offline')] [string]$DownloadSource
 )
 $ErrorActionPreference = 'Stop'
 if ($Action -eq 'connect' -or $Action -eq 'provision-media') {

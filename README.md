@@ -34,7 +34,7 @@
 
 助手窗口的「Claude 桌面版」一栏可以在 Mac 或 Windows 上装好 Anthropic 官方的 Claude 桌面应用，并让它使用你的 AI比价账户。装好后像普通软件一样打开使用，不需要命令行，也不需要登录 Anthropic 账号。
 
-1. **点「安装并配置」。** 电脑上还没有 Claude 桌面版时，助手会让你选择下载来源：
+1. **点「安装并配置」。** 首次安装标准版时，可以选择下载来源。
    - **AIBJ 镜像**（默认）：AI比价同步的官方安装包，国内可访问。
    - **Claude 官网**：直接从 Anthropic 下载，需能访问 claude.ai，一般要自备梯子。
 
@@ -42,9 +42,16 @@
 2. **用 AI比价账号接入。** 登录、注册或导入已有 API Key，与 Codex 相同。Claude 使用「正价Kiro-Claude」分组的密钥。
 3. **重启 Claude。** 助手询问是否现在重启。重启后在登录界面选择使用 AIBJ 配置，不要登录 Anthropic 账号。
 
-助手会在 Claude 桌面版中新增一份名为「AIBJ」的第三方配置并选用它，已有的其他配置保持不变。密钥存在系统凭据库，Claude 通过助手读取，不写进配置文件。「恢复配置」会移除这份配置，切回原来的配置，并移除本机关联。已安装的 Claude 桌面版不会被删除。
+**下载不了对话组件时**，助手会询问是否改装离线版（约 2.5 GB）。同意后助手会安装并重启 Claude，请先保存工作。已装用户也可再点一次「安装并配置」。
 
-命令行方式：`./install-macos.command claude-desktop-connect`，Windows 为 `.\install-windows.cmd -Action claude-desktop-connect`。可加 `-source official`（Windows 为 `-DownloadSource official`）指定从官网下载。也可使用 `claude-desktop-detect`、`claude-desktop-test`、`claude-desktop-undo`。
+- Windows 11 遇到同版本的标准版时，助手会先下载并验证标准回退包（约 320 MB），备份本机资料，再卸载并重装。失败时会尝试恢复标准版和资料。Windows 10 只升级到更高版本。
+- 在 Mac 上替换「应用程序」中的 Claude 时，如果需要管理员权限，系统会弹出授权窗口。取消授权会保留原应用。
+
+已安装离线版，后续更新请通过 AIBJ 助手执行。助手不会更改 Claude 的自动更新设置。离线包内置运行组件，使用 AI比价对话仍需联网。
+
+助手会在 Claude 桌面版中新增一份名为「AIBJ」的第三方配置并选用它，侧栏显示 AIBJ，并启用 Developer 菜单。已有的其他配置保持不变。密钥存在系统凭据库，Claude 通过助手读取，不写进配置文件。「恢复配置」会移除这份配置，切回原来的配置，并移除本机关联。已安装的 Claude 桌面版不会被删除。
+
+命令行方式：`./install-macos.command claude-desktop-connect`，Windows 为 `.\install-windows.cmd -Action claude-desktop-connect`。可加 `-source official`（Windows 为 `-DownloadSource official`）指定从官网下载。主动更新离线版时使用 `-source offline`（Windows 为 `-DownloadSource offline`）。也可使用 `claude-desktop-detect`、`claude-desktop-test`、`claude-desktop-undo`。
 
 ## 核对接入状态与修复
 

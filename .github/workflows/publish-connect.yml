@@ -81,6 +81,22 @@ jobs:
           done
           echo "aibj.me does not serve $TAG yet" >&2
           exit 1
+      - name: Retire the old Claude installer paths after both helper updates are live
+        if: env.TAG == 'v0.3.6'
+        env:
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          AWS_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+          AWS_DEFAULT_REGION: auto
+          AWS_REQUEST_CHECKSUM_CALCULATION: when_required
+          AWS_RESPONSE_CHECKSUM_VALIDATION: when_required
+        run: |
+          set -euo pipefail
+          curl -fsS --retry 3 --max-time 120 "https://aibj.me/downloads/connect/aibj-connect-darwin.zip?t=$(date +%s)" | cmp - dist/aibj-connect-darwin.zip
+          curl -fsS --retry 3 --max-time 30 https://dl.nfcshare.cn/claude-desktop/latest.json | go run ./scripts/claudeindex verify
+          python3 scripts/retire-claude-mirror.py
+          status="$(curl -sS --retry 3 --max-time 30 -o /dev/null -w '%{http_code}' "https://aibj.me/downloads/claude-desktop/latest.json?t=$(date +%s)")"
+          [[ "$status" == 404 ]] || { echo "Legacy index still available or unreachable ($status)" >&2; exit 1; }
       - name: Notify DingTalk on failure
         if: failure()
         env:

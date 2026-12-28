@@ -34,7 +34,7 @@ To check your balance or redeem a code, select [“账户与额度” (Account a
 
 The "Claude 桌面版" row in the helper window installs Anthropic's official Claude desktop app on Mac or Windows and connects it to your AIBJ account. Once set up, you open it like any other app. You don't need a terminal or an Anthropic account.
 
-1. **Click 安装并配置.** If Claude Desktop isn't installed yet, the helper asks where to download it from:
+1. **Click 安装并配置.** For a new standard installation, choose a download source.
    - **AIBJ mirror in China** (default): the official installer, copied by AIBJ, and usually faster in mainland China.
    - **Claude website**: directly from Anthropic. This needs a network that can reach claude.ai.
 
@@ -42,9 +42,16 @@ The "Claude 桌面版" row in the helper window installs Anthropic's official Cl
 2. **Connect your AIBJ account.** Sign in, register or import an API key, as for Codex. Claude uses a key in the 正价Kiro-Claude group.
 3. **Restart Claude.** The helper offers to restart it. On the sign-in screen, choose the AIBJ configuration. Don't sign in with an Anthropic account.
 
-The helper adds a third-party configuration named "AIBJ" to Claude Desktop and selects it. Your other configurations are left alone. The key stays in the system credential store; Claude reads it through the helper, so it is never written to the configuration file. 恢复配置 removes that configuration, switches back to the one you used before and removes the local association. The installed app stays.
+**If Claude cannot download its runtime**, the helper offers the offline installer (about 2.5 GB). Save your work before accepting. The helper will install and restart Claude. You can also click 安装并配置 again on an existing installation.
 
-From the command line, run `./install-macos.command claude-desktop-connect`, or `.\install-windows.cmd -Action claude-desktop-connect` on Windows. Add `-source official` (`-DownloadSource official` on Windows) to download from Anthropic. `claude-desktop-detect`, `claude-desktop-test` and `claude-desktop-undo` are also available.
+- On Windows 11, replacing a standard installation with the same version requires a reinstall. The helper verifies an additional standard installer (about 320 MB) and backs up the local profile before removing the app. If installation fails, it attempts to restore the standard version and profile. Windows 10 only allows upgrades.
+- On Mac, if replacing Claude in Applications requires administrator access, macOS asks for approval. Canceling keeps the original app.
+
+Use AIBJ Connect for subsequent offline updates. The helper leaves Claude’s automatic update settings unchanged. The offline package includes the runtime. Chatting through AIBJ still requires an internet connection.
+
+The helper adds a third-party configuration named "AIBJ" to Claude Desktop and selects it. It sets the sidebar name to AIBJ and enables the Developer menu. Your other configurations are left alone. The key stays in the system credential store; Claude reads it through the helper, so it is never written to the configuration file. 恢复配置 removes that configuration, switches back to the one you used before and removes the local association. The installed app stays.
+
+From the command line, run `./install-macos.command claude-desktop-connect`, or `.\install-windows.cmd -Action claude-desktop-connect` on Windows. Add `-source official` (`-DownloadSource official` on Windows) to download from Anthropic. To request an offline update, use `-source offline` (`-DownloadSource offline` on Windows). `claude-desktop-detect`, `claude-desktop-test` and `claude-desktop-undo` are also available.
 
 ## Check the connection settings and repair them
 

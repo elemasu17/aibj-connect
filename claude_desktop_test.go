@@ -21,7 +21,7 @@ func TestClaudeDesktopSources(t *testing.T) {
 			t.Fatal(tc, got, err)
 		}
 	}
-	for _, s := range []string{"", "mirror", "OFFICIAL"} {
+	for _, s := range []string{"", "mirror", "OFFICIAL", "offline"} {
 		if _, err := parseClaudeSource(s); err != nil {
 			t.Fatal(s, err)
 		}
@@ -56,14 +56,8 @@ func TestClaudeDesktopSources(t *testing.T) {
 		}
 		return &http.Response{StatusCode: http.StatusOK, Body: ioNop(`{"version":"20.3155.1","files":{"win32/arm64/msix":"Claude-36341367c8cb1f07dc05a61b28902830e86018f4.msix","win32/x64/msix":"../x.msix"},"sha256":{"win32/arm64/msix":"` + strings.Repeat("ab", 32) + `"}}`), Header: http.Header{}}, nil
 	})
-	release, err = latestClaudeDesktop(context.Background(), mirror, claudeFromMirror, "win32/arm64/msix")
-	if err != nil || release.sha256 != strings.Repeat("ab", 32) || release.link != "https://aibj.me/downloads/claude-desktop/win32-arm64-msix/Claude-36341367c8cb1f07dc05a61b28902830e86018f4.msix" {
-		t.Fatal(release, err)
-	}
-	for _, platform := range []string{"win32/x64/msix", "darwin/universal/dmg"} {
-		if _, err := latestClaudeDesktop(context.Background(), mirror, claudeFromMirror, platform); err == nil {
-			t.Fatal("missing or unsafe mirror entry accepted", platform)
-		}
+	if _, err = latestClaudeDesktop(context.Background(), mirror, claudeFromMirror, "win32/arm64/msix"); err == nil {
+		t.Fatal("accepted unsigned legacy catalog")
 	}
 }
 
@@ -277,4 +271,93 @@ func TestClaudeDesktopConnect(t *testing.T) {
 			t.Fatal(err)
 		}
 	})
+}
+
+// The entry hides the OS login name and allows developer mode, and the helper
+// turns developer mode on in developer_settings.json, keeping the user's other
+// keys there. Undo puts back what was there before.
+func TestClaudeDesktopIdentityAndDeveloperMode(t *testing.T) {
+	const helper, account = "/helper/aibj-connect", "0123456789abcdef01234567"
+	for name, before := range map[string]string{
+		"no file":       "",
+		"other keys":    `{"keep":1}`,
+		"explicit off":  `{"allowDevTools":false,"keep":1}`,
+		"already on":    `{"allowDevTools":true}`,
+		"not an object": `[1]`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			dir := t.TempDir()
+			library := filepath.Join(dir, "Claude-3p", "configLibrary")
+			dev := filepath.Join(dir, "Claude-3p", "developer_settings.json")
+			journal := filepath.Join(dir, "journal.json")
+			if before != "" {
+				os.MkdirAll(filepath.Dir(dev), 0700)
+				os.WriteFile(dev, []byte(before), 0600)
+			}
+			for i := 0; i < 2; i++ { // A rerun must keep the first prior value.
+				j, found, err := loadClaudeDesktopJournal(journal)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if err := applyClaudeDesktop(library, journal, j, found, helper, account); err != nil {
+					t.Fatal(err)
+				}
+			}
+			j, _, _ := loadClaudeDesktopJournal(journal)
+			entry, _ := os.ReadFile(filepath.Join(library, j.ID+".json"))
+			var e map[string]any
+			json.Unmarshal(entry, &e)
+			if _, exists := e["disableAutoUpdates"]; exists {
+				t.Fatal("helper changed Claude automatic updates")
+			}
+			if e["deploymentDisplayName"] != "AIBJ" || e["endUserAttribution"] != false || e["developerModeEnabled"] != true {
+				t.Fatal(string(entry))
+			}
+			got, _ := os.ReadFile(dev)
+			var d map[string]any
+			if name == "not an object" {
+				if string(got) != before {
+					t.Fatal("unreadable developer settings rewritten:", string(got))
+				}
+			} else if json.Unmarshal(got, &d) != nil || d["allowDevTools"] != true || (strings.Contains(before, "keep") && d["keep"] != float64(1)) {
+				t.Fatal(string(got))
+			}
+			if err := undoClaudeDesktop(library, j); err != nil {
+				t.Fatal(err)
+			}
+			after, err := os.ReadFile(dev)
+			switch {
+			case before == "":
+				if !os.IsNotExist(err) {
+					t.Fatal("created developer settings kept after undo:", string(after))
+				}
+			default:
+				var x, y any
+				json.Unmarshal(after, &x)
+				json.Unmarshal([]byte(before), &y)
+				if !jsonEqual(x, y) {
+					t.Fatalf("undo left %s, want %s", after, before)
+				}
+			}
+		})
+	}
+}
+
+// A user who turns developer mode off after setup keeps it off on undo.
+func TestClaudeDesktopUndoKeepsUserDeveloperChoice(t *testing.T) {
+	dir := t.TempDir()
+	library := filepath.Join(dir, "Claude-3p", "configLibrary")
+	dev := filepath.Join(dir, "Claude-3p", "developer_settings.json")
+	journal := filepath.Join(dir, "journal.json")
+	if err := applyClaudeDesktop(library, journal, claudeDesktopJournal{}, false, "/h", "0123456789abcdef01234567"); err != nil {
+		t.Fatal(err)
+	}
+	os.WriteFile(dev, []byte(`{"allowDevTools":false}`), 0600)
+	j, _, _ := loadClaudeDesktopJournal(journal)
+	if err := undoClaudeDesktop(library, j); err != nil {
+		t.Fatal(err)
+	}
+	if b, _ := os.ReadFile(dev); string(b) != `{"allowDevTools":false}` {
+		t.Fatal(string(b))
+	}
 }
